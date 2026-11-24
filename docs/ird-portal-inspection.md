@@ -241,4 +241,20 @@ Nothing was filled in.
   reported, not guessed.
 - The upload row has a "Select Files" **button**, not a visible file box. If
   the automation finds no file input, it reports it and staff attach the file.
-- Not yet checked: the REGISTERED COMPANY and PARTNERSHIP forms.
+
+## Live form check (24 Nov 2026, REGISTERED COMPANY and PARTNERSHIP)
+
+- Both forms are now mapped by element id: reference (ROC for companies, BR
+  for partnerships), name, dates, language and contact mode, BOI, registered
+  address with province / district / DS / GN, mobile, email and purpose.
+  Companies also get Company type = PRIVATE LIMITED (the only kind we
+  register), date of incorporation and parent company.
+- Both forms require a **Salutation** (a type-ahead box) and the **Principal
+  activity** is a type-ahead search too. Staff choose both; the customer's
+  activity description is shown to them.
+- Directors and partners were not on the first screen; staff add them (search
+  by NIC) as listed in the run report.
+- Partnerships are asked about BOI on WhatsApp now, as the form requires it.
+- Company document sub-types include ARTICALS OF ASSOCIATION (IRD spelling),
+  FORM 01, FORM 2A/2C/2D, FORM 40/41/42 and OTHER SUPPORTING DOCUMENTS; there is
+  no FORM 20 or FORM 13 option. Partnerships have BUSINESS REGISTRATION.

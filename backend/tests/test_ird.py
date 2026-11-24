@@ -79,6 +79,10 @@ def test_plan_for_company_lists_hand_steps():
     docs = [{"doc_key": "form_20", "label": "Form 20s"}, {"doc_key": "proof_of_address", "label": "Proof"}]
     plan = build_plan(customer, docs)
     assert plan.registration_type == "REGISTERED COMPANY"
+    values = {f.label: f.value for f in plan.fills}
+    assert values["Applicant reference No."] == ("ROC", "PV12345")
+    assert values["Company type"] == "PRIVATE LIMITED"
+    assert any("Salutation" in m for m in plan.manual)
     assert "BOI start date" not in {f.label for f in plan.fills}
     assert any("search by NIC 851234567V" in m for m in plan.manual)
     assert any("designation Director" in m and "0771234567" in m for m in plan.manual)
@@ -244,3 +248,16 @@ def test_ird_steps_need_admin():
     client = TestClient(app)
     for step in ("authorize-submission", "mark-submitted", "complete"):
         assert client.post(f"/api/registrations/TIN-2026-0001/{step}", json={}).status_code == 401
+
+
+def test_plan_for_partnership():
+    customer = {"reference": "TIN-2026-0003", "customer_type": "PARTNERSHIP",
+                "details": {"partnership_name": "Perera Brothers", "business_reg_no": "WP/CMB/1234",
+                            "boi_registered": "No", "partners": [{"name": "A", "nic": "851234567V"}]}}
+    plan = build_plan(customer, [{"doc_key": "business_registration_certificate", "label": "BR"}])
+    values = {f.label: f.value for f in plan.fills}
+    assert plan.registration_type == "PARTNERSHIP"
+    assert values["Applicant reference No."] == ("BR", "WP/CMB/1234")
+    assert values["Name of business (English)"] == "Perera Brothers"
+    assert "Company type" not in values
+    assert plan.uploads[0].sub_types[0] == "BUSINESS REGISTRATION"

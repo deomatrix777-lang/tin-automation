@@ -258,6 +258,7 @@ def test_partnership_needs_two_partners():
     chat.say("Fort")
     chat.say("Hardware shop")
     chat.say("01/03/2019")
+    chat.say("no")  # not BOI
     replies = chat.say("1")
     assert "from 2 to 20" in replies[0]
 

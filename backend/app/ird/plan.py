@@ -30,10 +30,14 @@ IRD_REGISTRATION_TYPE = {
 SUPPORTING_DOCUMENT = "SUPPORTING DOCUMENT"
 # Our document → "Sub Document Type" options to try, in order. Only an exact
 # (case and punctuation insensitive) match is used; otherwise staff upload it.
-# The individual form offers (24 Nov 2026): AW BILL, BILL OF LADING,
-# CERTIFICATION, COM INVOICE, NATIONAL IDENTITY CARD, OTHER SUPPORTING
-# DOCUMENTS. Company and partnership lists are not checked yet, so their more
-# specific names are tried first.
+# Lists on the live forms (24 Nov 2026):
+#   individual:  NATIONAL IDENTITY CARD, OTHER SUPPORTING DOCUMENTS, CERTIFICATION, ...
+#   partnership: BUSINESS REGISTRATION, NATIONAL IDENTITY CARD, OTHER SUPPORTING DOCUMENTS, ...
+#   company:     ARTICALS OF ASSOCIATION (IRD's spelling), FORM 01, FORM 2A/2C/2D, FORM 40/41/42,
+#                MEMORANDUM OF ASSOCIATION, NATIONAL IDENTITY CARD, OTHER SUPPORTING DOCUMENTS, ...
+# Where we cannot tell which IRD form a paper is (e.g. which certificate of
+# incorporation form, or Form 01 vs 05 vs 40), OTHER SUPPORTING DOCUMENTS is
+# used and staff can change it during review.
 OTHER = "OTHER SUPPORTING DOCUMENTS"
 SUB_DOCUMENT_TYPES: dict[str, tuple[str, ...]] = {
     "nic_front": ("NATIONAL IDENTITY CARD",),
@@ -41,13 +45,13 @@ SUB_DOCUMENT_TYPES: dict[str, tuple[str, ...]] = {
     "partner_nic": ("NATIONAL IDENTITY CARD",),
     "director_nic": ("NATIONAL IDENTITY CARD",),
     "proof_of_address": (OTHER,),
-    "business_registration_certificate": ("BUSINESS REGISTRATION CERTIFICATE", OTHER),
-    "certificate_of_incorporation": ("CERTIFICATE OF INCORPORATION", OTHER),
-    "form_01": ("FORM 01", OTHER),
-    "form_20": ("FORM 20", OTHER),
-    "form_13": ("FORM 13", OTHER),
-    "articles_of_association": ("ARTICLES OF ASSOCIATION", OTHER),
-    "boi_certificate": ("BOI CERTIFICATE", OTHER),
+    "business_registration_certificate": ("BUSINESS REGISTRATION", OTHER),
+    "certificate_of_incorporation": (OTHER,),
+    "form_01": (OTHER,),
+    "form_20": (OTHER,),
+    "form_13": (OTHER,),
+    "articles_of_association": ("ARTICALS OF ASSOCIATION", "ARTICLES OF ASSOCIATION", OTHER),
+    "boi_certificate": (OTHER,),
 }
 
 # Element ids on the INDIVIDUAL LOCAL form (read from the live form, 24 Nov 2026).
@@ -58,6 +62,11 @@ REGISTERED = "TaxpayerDetail_TaxpayerRegisteredAddressModel_"
 CONTACT = "TaxpayerDetail_IndividualLocalModel_TaxpayerContactModel_"
 FAMILY = "TaxpayerDetail_IndividualLocalModel_FamilyModel_"
 COMMON = "TaxpayerDetail_IntranetRegistrationCommonModel_"
+# REGISTERED COMPANY and PARTNERSHIP forms (read from the live form, 24 Nov 2026).
+COMPANY = "TaxpayerDetail_RegisteredCompanyModel_RegisteredCompanyInformationModel_"
+COMPANY_CONTACT = "TaxpayerDetail_RegisteredCompanyModel_TaxpayerCompanyContactModel_"
+PARTNERSHIP_INFO = "TaxpayerDetail_PartnershipModel_PartnershipInformationModel_"
+PARTNERSHIP_CONTACT = "TaxpayerDetail_PartnershipModel_TaxpayerCommonContactModel_"
 
 
 @dataclass(frozen=True)
@@ -105,29 +114,6 @@ def ird_date(iso: str | None) -> str | None:
         return None
     y, m, d = iso.split("-")
     return f"{d}/{m}/{y}"
-
-
-def _address_fills(d: dict[str, Any], section: str, address_key: str) -> list[FieldFill]:
-    province = DISTRICT_PROVINCE.get(d.get("district", ""))
-    return [
-        FieldFill("Address (English)", "text", d.get(address_key), address_key, section),
-        FieldFill("Province", "dropdown", province, "province (from district)", section),
-        FieldFill("District", "dropdown", d.get("district"), "district", section),
-        FieldFill("Divisional secretariat", "dropdown", d.get("ds_division"), "ds_division", section),
-        FieldFill("Grama niladhari divisions", "dropdown", d.get("gn_division"), "gn_division", section),
-    ]
-
-
-def _contact_fills(d: dict[str, Any]) -> list[FieldFill]:
-    return [
-        FieldFill("Preferred language", "dropdown", d.get("preferred_language"), "preferred_language"),
-        FieldFill("Preferred mode of communication", "dropdown", d.get("contact_mode"), "contact_mode"),
-        FieldFill("Mobile", "text", ird_phone(d.get("phone")), "phone", "CONTACT NUMBER"),
-        FieldFill("Email address", "text", d.get("email"), "email", "CONTACT NUMBER"),
-        FieldFill("Purpose of registration", "dropdown", d.get("purpose"), "purpose"),
-        *([FieldFill("If others, please specify remarks", "text", d.get("purpose_other"), "purpose_other")]
-          if d.get("purpose") == "Others" else []),
-    ]
 
 
 def _people_note(d: dict[str, Any], group: str, role: str) -> list[str]:
@@ -217,35 +203,65 @@ def build_plan(customer: dict[str, Any], documents: list[dict[str, Any]]) -> For
             )
     else:
         is_company = ctype == "PRIVATE_LIMITED_COMPANY"
-        name_label = "Name of company (English)" if is_company else "Name of partnership (English)"
-        name_key = "company_name" if is_company else "partnership_name"
+        m = COMPANY if is_company else PARTNERSHIP_INFO
+        contact = COMPANY_CONTACT if is_company else PARTNERSHIP_CONTACT
         reg_key = "company_reg_no" if is_company else "business_reg_no"
-        address_key = "registered_address" if is_company else "business_address"
+        boi = d.get("boi_registered")
+        F = FieldFill
         plan.fills += [
-            FieldFill("Applicant reference No.", "text", d.get(reg_key), reg_key),
-            FieldFill(name_label, "text", d.get(name_key), name_key),
-            FieldFill("Date of commencement", "date", ird_date(d.get("commencement_date")), "commencement_date"),
-            FieldFill("Principal activity of business", "dropdown", d.get("principal_activity"), "principal_activity"),
-            *_address_fills(d, "REGISTERED ADDRESS", address_key),
-            *_contact_fills(d),
+            F("Applicant reference No.", "title_text",
+              ("ROC" if is_company else "BR", d.get(reg_key)) if d.get(reg_key) else None, reg_key,
+              ids=(m + "EntityIdCode", m + "EntityId")),
+            F("Name of company (English)" if is_company else "Name of business (English)", "text",
+              d.get("company_name" if is_company else "partnership_name"),
+              "company_name" if is_company else "partnership_name", ids=(m + "EntityName",)),
+            F("Date of commencement", "date", ird_date(d.get("commencement_date")), "commencement_date",
+              ids=(m + "CommencementDate",)),
+            F("Preferred language", "dropdown", d.get("preferred_language"), "preferred_language",
+              ids=(m + "PreferredLanguageCode",)),
+            F("Preferred mode of communication", "dropdown", d.get("contact_mode"), "contact_mode",
+              ids=(m + ("PrefContactMode" if is_company else "PreferredModeCommunicationCode"),)),
+            F("BOI registered", "radio", boi, "boi_registered", ids=("BoiRegisteredIn_Y", "BoiRegisteredIn_N")),
+            F("Address (English)", "text", d.get("registered_address" if is_company else "business_address"),
+              "registered_address" if is_company else "business_address", ids=(REGISTERED + "StreetName1",)),
+            F("Province", "dropdown", DISTRICT_PROVINCE.get(d.get("district", "")), "province (from district)",
+              ids=(CITY + "ProvinceCode",)),
+            F("District", "dropdown", d.get("district"), "district", ids=(CITY + "DistrictCode",)),
+            F("Divisional secretariat", "dropdown", d.get("ds_division"), "ds_division",
+              ids=(CITY + "DivisionalSecretariatCode",)),
+            F("Grama niladhari divisions", "dropdown", d.get("gn_division"), "gn_division",
+              ids=(CITY + "GramaNiladhariDivisionsCode",)),
+            F("Mobile", "text", ird_phone(d.get("phone")), "phone", ids=(contact + "MobileNo",)),
+            F("Email address", "text", d.get("email"), "email", ids=(contact + "Email",)),
+            F("Purpose of registration", "dropdown", d.get("purpose"), "purpose",
+              ids=(COMMON + "RegistrationPurposeCode",)),
         ]
+        if d.get("purpose") == "Others":
+            plan.fills.append(F("Purpose remarks", "text", d.get("purpose_other"), "purpose_other",
+                                ids=(COMMON + "OtherRegistrationPurpose",)))
         if is_company:
-            boi = d.get("boi_registered")
             plan.fills += [
-                FieldFill("Date of incorporation", "date", ird_date(d.get("incorporation_date")), "incorporation_date"),
-                FieldFill("BOI registered", "radio", boi, "boi_registered"),
-                FieldFill("Do you have a parent company?", "radio", d.get("has_parent"), "has_parent"),
+                # We only register private limited companies, so this is not a guess.
+                F("Company type", "dropdown", "PRIVATE LIMITED", "registration type", ids=(m + "CompanyCode",)),
+                F("Date of incorporation", "date", ird_date(d.get("incorporation_date")), "incorporation_date",
+                  ids=(m + "InCorporationDate",)),
+                F("Do you have a parent company?", "radio", d.get("has_parent"), "has_parent",
+                  ids=("DoYouHaveaParentCompany_Y", "DoYouHaveaParentCompany_N")),
             ]
-            if boi == "Yes":
-                plan.fills += [
-                    FieldFill("BOI start date", "date", ird_date(d.get("boi_start")), "boi_start"),
-                    FieldFill("BOI end date", "date", ird_date(d.get("boi_end")), "boi_end"),
-                ]
-            plan.manual.append("Choose the Company type (the customer registered a private limited company).")
             if d.get("has_parent") == "Yes":
                 plan.manual.append(
                     f"Parent company: {d.get('parent_location')}, ROC/TIN {d.get('parent_reference')}."
                 )
+        if boi == "Yes":  # these appear only after BOI = Yes; ids not seen yet, so labels are used
+            plan.fills += [
+                F("BOI start date", "date", ird_date(d.get("boi_start")), "boi_start"),
+                F("BOI end date", "date", ird_date(d.get("boi_end")), "boi_end"),
+            ]
+        plan.manual += [
+            "Choose the Salutation (the form requires one).",
+            f"Principal activity of business: type and choose the IRD activity that matches "
+            f"\"{d.get('principal_activity') or '-'}\".",
+        ]
         plan.manual += _people_note(d, "directors" if is_company else "partners",
                                     "director" if is_company else "partner")
         plan.manual.append(
