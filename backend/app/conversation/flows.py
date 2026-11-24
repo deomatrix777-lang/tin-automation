@@ -12,6 +12,15 @@ from app.conversation.models import RegistrationType
 from app.domain import validators as v
 
 
+Answers = dict[str, str | int]
+Condition = Callable[[Answers], bool]
+
+
+def answered(key: str, value: str) -> Condition:
+    """Ask a question only when an earlier answer has this value."""
+    return lambda answers: answers.get(key) == value
+
+
 @dataclass(frozen=True)
 class Field:
     key: str
@@ -19,6 +28,7 @@ class Field:
     prompt: str
     validate: Callable[[str], str | int]
     allow_same_phone: bool = False
+    when: Condition | None = None  # skip the question unless this is true
 
 
 @dataclass(frozen=True)
@@ -39,6 +49,7 @@ class Document:
     label: str
     prompt: str
     per_group: str | None = None  # ask once per member of this group
+    when: Condition | None = None
 
 
 @dataclass(frozen=True)
@@ -66,11 +77,40 @@ class DocumentStep:
 
 
 # ---------- Reusable fields ----------
+# Mandatory fields of the IRD TIN registration form (eservices.ird.gov.lk), as
+# listed in the IRD guide "How to register as a taxpayer". See
+# docs/ird-portal-inspection.md. Dropdown answers (district, activity, purpose
+# ...) are kept as the customer wrote them; staff match them to the IRD lists.
 
 FULL_NAME = Field("full_name", "Full name", "What is your full name, exactly as shown on your NIC?", v.validate_person_name)
+TITLE = Field(  # PROVISIONAL: check against the IRD title list
+    "title", "Title", v.numbered("What is your title?", TITLES := ("Mr", "Mrs", "Miss", "Ms", "Dr", "Rev")),
+    v.choice(TITLES),
+)
+NAME_WITH_INITIALS = Field(
+    "name_with_initials", "Name with initials",
+    "What is your name with initials? (for example A.B. Perera)", v.validate_name_with_initials,
+)
 NIC = Field("nic", "NIC number", "What is your NIC number? (old format like 851234567V, or the new 12-digit number)", v.validate_nic)
 DOB = Field("dob", "Date of birth", "What is your date of birth? (DD/MM/YYYY)", v.validate_date)
-HOME_ADDRESS = Field("address", "Residential address", "What is your residential address?", v.validate_address)
+GENDER = Field("gender", "Gender", v.numbered("What is your gender?", GENDERS := ("Male", "Female")), v.choice(GENDERS))
+COUNTRY_OF_BIRTH = Field(
+    "country_of_birth", "Country of birth", "In which country were you born?",
+    v.free_text(2, 60, "Please send the name of the country."),
+)
+HOME_ADDRESS = Field("address", "Permanent address", "What is your permanent address?", v.validate_address)
+ADDRESS_ON_NIC = Field(
+    "address_matches_nic", "Address same as on NIC",
+    v.numbered("Is this the same address that is printed on your NIC?", v.YES_NO), v.validate_yes_no,
+)
+RESIDENTIAL_SAME = Field(
+    "residential_same", "Lives at permanent address",
+    v.numbered("Do you live at this permanent address?", v.YES_NO), v.validate_yes_no,
+)
+RESIDENTIAL_ADDRESS = Field(
+    "residential_address", "Residential address", "What is the address where you live now?",
+    v.validate_address, when=answered("residential_same", "No"),
+)
 EMAIL = Field("email", "Email", "What is your email address?", v.validate_email)
 PHONE = Field(
     "phone",
@@ -79,6 +119,36 @@ PHONE = Field(
     v.validate_phone,
     allow_same_phone=True,
 )
+LANGUAGE = Field(
+    "preferred_language", "Preferred language",
+    v.numbered("Which language should the IRD use with you?", LANGUAGES := ("English", "Sinhala", "Tamil")),
+    v.choice(LANGUAGES),
+)
+CONTACT_MODE = Field(  # PROVISIONAL: check against the IRD list
+    "contact_mode", "Preferred way to be contacted",
+    v.numbered("How should the IRD contact you?", MODES := ("Email", "Post")), v.choice(MODES),
+)
+PURPOSE = Field(
+    "purpose", "Purpose of registration",
+    "Why do you need a TIN? (for example: to pay tax, for a bank loan, a tender, or import/export)",
+    v.free_text(3, 300, "Please tell us in a few words why you need the TIN."),
+)
+
+
+def location_fields(about: str) -> tuple[Field, ...]:
+    """District, divisional secretariat and Grama Niladhari division of an address.
+    The IRD also asks for the province, which follows from the district."""
+    return (
+        Field("district", "District", f"Which district is {about} in? (for example Colombo, Kandy or Galle)",
+              v.validate_district),
+        Field("ds_division", "Divisional secretariat", f"Which divisional secretariat (DS) division is {about} in?",
+              v.free_text(2, 80, "Please send the name of the divisional secretariat division.")),
+        Field("gn_division", "Grama Niladhari division",
+              f"Which Grama Niladhari (GN) division is {about} in? (name or number)",
+              v.free_text(1, 80, "Please send the name or number of the Grama Niladhari division.")),
+    )
+
+
 BUSINESS_REG_NO = Field(
     "business_reg_no",
     "Business registration number",
@@ -86,41 +156,84 @@ BUSINESS_REG_NO = Field(
     v.validate_reference_text,
 )
 BUSINESS_ADDRESS = Field("business_address", "Business address", "What is the business address?", v.validate_address)
+PRINCIPAL_ACTIVITY = Field(
+    "principal_activity", "Main business activity",
+    "What is the main activity of the business? (for example: retail shop, construction, IT services)",
+    v.free_text(3, 200, "Please describe the main business activity in a few words."),
+)
+COMMENCEMENT = Field(
+    "commencement_date", "Date business started", "On what date did the business start? (DD/MM/YYYY)",
+    v.validate_future_date,
+)
+BOI = Field(
+    "boi_registered", "Registered with BOI",
+    v.numbered("Is the business registered with the Board of Investment (BOI)?", v.YES_NO), v.validate_yes_no,
+)
+PRIMARY_BUSINESS = Field(
+    "primary_business", "Main source of business",
+    v.numbered("Is this your main business?", v.YES_NO), v.validate_yes_no,
+)
+
+
+def declarant_fields() -> tuple[Field, ...]:
+    """The person who signs the IRD declaration for a company or partnership."""
+    return (
+        Field("declarant_name", "Declaration signed by",
+              "Who will sign the IRD declaration for the business? Send their full name.", v.validate_person_name),
+        Field("declarant_designation", "Signer's position",
+              "What is their position? (for example Director or Managing Partner)",
+              v.free_text(2, 60, "Please send their position, for example Director.")),
+        Field("declarant_phone", "Signer's phone", "What is their phone number?", v.validate_phone),
+    )
+
 
 PERSON_NAME = Field("name", "Full name", "full name, exactly as shown on the NIC?", v.validate_person_name)
 PERSON_NIC = Field("nic", "NIC number", "NIC number?", v.validate_nic)
 
 NIC_FRONT = Document("nic_front", "NIC (front)", "Please send a clear photo of the FRONT of your NIC.")
 NIC_BACK = Document("nic_back", "NIC (back)", "Please send a clear photo of the BACK of your NIC.")
+PROOF_OF_ADDRESS = Document(
+    "proof_of_address", "Proof of address",
+    "Your address is different from your NIC, so the IRD needs proof of address. Please send a utility bill, "
+    "bank statement or pass book page, or a Grama Niladhari certificate showing your address.",
+    when=answered("address_matches_nic", "No"),
+)
 BUSINESS_CERT = Document(
     "business_registration_certificate",
     "Business registration certificate",
     "Please send your business registration certificate (photo or PDF).",
 )
 
+PERSON_ITEMS: tuple[Field, ...] = (
+    FULL_NAME, TITLE, NAME_WITH_INITIALS, NIC, DOB, GENDER, COUNTRY_OF_BIRTH,
+    HOME_ADDRESS, *location_fields("your permanent address"), ADDRESS_ON_NIC, RESIDENTIAL_SAME, RESIDENTIAL_ADDRESS,
+)
+CONTACT_ITEMS: tuple[Field, ...] = (EMAIL, PHONE, LANGUAGE, CONTACT_MODE, PURPOSE)
+
 
 FLOWS: dict[RegistrationType, Flow] = {
     RegistrationType.INDIVIDUAL: Flow(
         RegistrationType.INDIVIDUAL,
         "Individual",
-        (FULL_NAME, NIC, DOB, HOME_ADDRESS, EMAIL, PHONE),
-        (NIC_FRONT, NIC_BACK),
+        (*PERSON_ITEMS, *CONTACT_ITEMS),
+        (NIC_FRONT, NIC_BACK, PROOF_OF_ADDRESS),
     ),
+    # The IRD registers a sole proprietor as an individual with a business added.
     RegistrationType.SOLE_PROPRIETORSHIP: Flow(
         RegistrationType.SOLE_PROPRIETORSHIP,
         "Sole Proprietorship",
         (
-            FULL_NAME,
-            NIC,
-            DOB,
-            HOME_ADDRESS,
+            *PERSON_ITEMS,
             Field("business_name", "Business name", "What is the registered name of your business?", v.validate_organisation_name),
             BUSINESS_REG_NO,
             BUSINESS_ADDRESS,
-            EMAIL,
-            PHONE,
+            PRINCIPAL_ACTIVITY,
+            COMMENCEMENT,
+            BOI,
+            PRIMARY_BUSINESS,
+            *CONTACT_ITEMS,
         ),
-        (NIC_FRONT, NIC_BACK, BUSINESS_CERT),
+        (NIC_FRONT, NIC_BACK, PROOF_OF_ADDRESS, BUSINESS_CERT),
     ),
     RegistrationType.PARTNERSHIP: Flow(
         RegistrationType.PARTNERSHIP,
@@ -129,12 +242,16 @@ FLOWS: dict[RegistrationType, Flow] = {
             Field("partnership_name", "Partnership name", "What is the registered name of the partnership?", v.validate_organisation_name),
             BUSINESS_REG_NO,
             BUSINESS_ADDRESS,
+            *location_fields("the business address"),
+            PRINCIPAL_ACTIVITY,
+            COMMENCEMENT,
             Group("partners", "Partner", "How many partners are there? (reply with a number)", 2, (PERSON_NAME, PERSON_NIC)),
-            EMAIL,
-            PHONE,
+            *CONTACT_ITEMS,
+            *declarant_fields(),
         ),
         (
-            BUSINESS_CERT,
+            Document("business_registration_certificate", "Partnership registration certificate",
+                     "Please send the partnership registration certificate (photo or PDF)."),
             Document("partner_nic", "NIC", "Please send a photo or PDF of {who}'s NIC, showing both sides.", per_group="partners"),
         ),
     ),
@@ -149,10 +266,31 @@ FLOWS: dict[RegistrationType, Flow] = {
                 "What is the company registration number? (starts with PV, for example PV 12345)",
                 v.validate_company_reg,
             ),
+            Field("incorporation_date", "Date of incorporation",
+                  "What is the date of incorporation on the certificate? (DD/MM/YYYY)", v.validate_date),
+            COMMENCEMENT,
+            PRINCIPAL_ACTIVITY,
             Field("registered_address", "Registered address", "What is the company's registered address?", v.validate_address),
+            *location_fields("the registered address"),
+            Field("address_changed", "Registered address changed",
+                  v.numbered("Has the registered address changed since the company was incorporated?", v.YES_NO),
+                  v.validate_yes_no),
+            BOI,
+            Field("boi_start", "BOI start date", "What is the BOI start date? (DD/MM/YYYY)", v.validate_date,
+                  when=answered("boi_registered", "Yes")),
+            Field("boi_end", "BOI end date", "What is the BOI end date? (DD/MM/YYYY)", v.validate_future_date,
+                  when=answered("boi_registered", "Yes")),
+            Field("has_parent", "Has a parent company",
+                  v.numbered("Does the company have a parent company?", v.YES_NO), v.validate_yes_no),
+            Field("parent_location", "Parent company is",
+                  v.numbered("Is the parent company local or foreign?", PARENTS := ("Local", "Foreign")),
+                  v.choice(PARENTS), when=answered("has_parent", "Yes")),
+            Field("parent_reference", "Parent company ROC or TIN",
+                  "What is the parent company's registration number (ROC) or TIN?", v.validate_reference_text,
+                  when=answered("has_parent", "Yes")),
             Group("directors", "Director", "How many directors does the company have? (reply with a number)", 1, (PERSON_NAME, PERSON_NIC)),
-            EMAIL,
-            PHONE,
+            *CONTACT_ITEMS,
+            *declarant_fields(),
         ),
         (
             Document(
@@ -160,6 +298,18 @@ FLOWS: dict[RegistrationType, Flow] = {
                 "Certificate of incorporation",
                 "Please send the certificate of incorporation (photo or PDF).",
             ),
+            Document("form_01", "Form 01 / 05 / 40",
+                     "Please send Form 01 (or Form 05 or 40), certified by the Registrar of Companies."),
+            Document("form_20", "Form 20s",
+                     "Please send all Form 20s certified by the Registrar of Companies (one PDF is best)."),
+            Document("articles_of_association", "Articles of Association",
+                     "Please send the company's Articles of Association (PDF)."),
+            Document("form_13", "Form 13",
+                     "Please send Form 13 (change of registered address), certified by the Registrar of Companies.",
+                     when=answered("address_changed", "Yes")),
+            Document("boi_certificate", "BOI certificate and agreement",
+                     "Please send the BOI registration certificate and the BOI agreement.",
+                     when=answered("boi_registered", "Yes")),
             Document("director_nic", "NIC", "Please send a photo or PDF of {who}'s NIC, showing both sides.", per_group="directors"),
         ),
     ),
@@ -174,6 +324,8 @@ def field_steps(flow: Flow, answers: dict[str, str | int]) -> Iterator[Step]:
     """All question steps, in order. Group members appear once the count is known."""
     for item in flow.items:
         if isinstance(item, Field):
+            if item.when is not None and not item.when(answers):
+                continue
             yield Step(item.key, item.label, item.prompt, item.validate, item.allow_same_phone)
             continue
 
@@ -201,6 +353,8 @@ def field_steps(flow: Flow, answers: dict[str, str | int]) -> Iterator[Step]:
 def document_steps(flow: Flow, answers: dict[str, str | int]) -> Iterator[DocumentStep]:
     groups = {i.key: i for i in flow.items if isinstance(i, Group)}
     for doc in flow.documents:
+        if doc.when is not None and not doc.when(answers):
+            continue
         if doc.per_group is None:
             yield DocumentStep(doc.key, doc.label, doc.prompt)
             continue

@@ -173,3 +173,83 @@ def validate_count(raw: str, minimum: int = 1, maximum: int = 20) -> int:
     if not text.isdigit() or not minimum <= int(text) <= maximum:
         raise ValidationError(f"Please reply with a number from {minimum} to {maximum}.")
     return int(text)
+
+
+def validate_future_date(raw: str) -> str:
+    """Like validate_date, but up to 5 years ahead is allowed (e.g. a BOI end date
+    or a business that starts soon)."""
+    today = date.today()
+    return validate_date(raw, today=today.replace(year=today.year + 5))
+
+
+def free_text(min_len: int, max_len: int, message: str):
+    """Short free text such as a divisional secretariat or a job title."""
+
+    def validate(raw: str) -> str:
+        value = _squash(raw)
+        if not min_len <= len(value) <= max_len:
+            raise ValidationError(message)
+        return value
+
+    return validate
+
+
+def validate_name_with_initials(raw: str) -> str:
+    """For example "A.B. Perera" or "A B Perera"."""
+    value = _squash(raw)
+    if not 3 <= len(value) <= 100 or re.search(r"\d", value) or " " not in value:
+        raise ValidationError(
+            "Please send your name with initials, for example A.B. Perera."
+        )
+    return value
+
+
+# ---------- Fixed choices ----------
+
+
+def choice(options: tuple[str, ...]):
+    """Accept the option's number (1, 2, ...) or its text, any case. Returns the option text."""
+    by_text = {o.casefold(): o for o in options}
+
+    def validate(raw: str) -> str:
+        text = _squash(raw).casefold().rstrip(".")
+        if text.isdigit() and 1 <= int(text) <= len(options):
+            return options[int(text) - 1]
+        if text in by_text:
+            return by_text[text]
+        raise ValidationError("Please reply with one of the numbers below.")
+
+    return validate
+
+
+def numbered(question: str, options: tuple[str, ...]) -> str:
+    """A question followed by its numbered options, for WhatsApp."""
+    return question + "\n" + "\n".join(f"{i}. {o}" for i, o in enumerate(options, start=1))
+
+
+YES_NO = ("Yes", "No")
+validate_yes_no = choice(YES_NO)
+
+PROVINCES = (
+    "Western", "Central", "Southern", "Northern", "Eastern",
+    "North Western", "North Central", "Uva", "Sabaragamuwa",
+)
+DISTRICTS = (
+    "Ampara", "Anuradhapura", "Badulla", "Batticaloa", "Colombo", "Galle", "Gampaha",
+    "Hambantota", "Jaffna", "Kalutara", "Kandy", "Kegalle", "Kilinochchi", "Kurunegala",
+    "Mannar", "Matale", "Matara", "Monaragala", "Mullaitivu", "Nuwara Eliya", "Polonnaruwa",
+    "Puttalam", "Ratnapura", "Trincomalee", "Vavuniya",
+)
+DISTRICT_PROVINCE = {
+    "Colombo": "Western", "Gampaha": "Western", "Kalutara": "Western",
+    "Kandy": "Central", "Matale": "Central", "Nuwara Eliya": "Central",
+    "Galle": "Southern", "Matara": "Southern", "Hambantota": "Southern",
+    "Jaffna": "Northern", "Kilinochchi": "Northern", "Mannar": "Northern",
+    "Mullaitivu": "Northern", "Vavuniya": "Northern",
+    "Ampara": "Eastern", "Batticaloa": "Eastern", "Trincomalee": "Eastern",
+    "Kurunegala": "North Western", "Puttalam": "North Western",
+    "Anuradhapura": "North Central", "Polonnaruwa": "North Central",
+    "Badulla": "Uva", "Monaragala": "Uva",
+    "Kegalle": "Sabaragamuwa", "Ratnapura": "Sabaragamuwa",
+}
+validate_district = choice(DISTRICTS)

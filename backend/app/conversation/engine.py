@@ -19,7 +19,7 @@ from app.conversation.flows import (
     next_document_step,
     next_field_step,
 )
-from app.conversation.models import Conversation, IncomingMessage, RegistrationType, Stage
+from app.conversation.models import DECLARATION_TEXT, Conversation, IncomingMessage, RegistrationType, Stage
 from app.domain.status import CUSTOMER_STATUS_TEXT
 from app.domain.validators import ValidationError, parse_nic, validate_phone
 from app.storage.base import Store
@@ -163,12 +163,14 @@ class ConversationEngine:
         nxt = next_field_step(flow, c.answers)
         if nxt is not None:
             return [nxt.prompt]
+        self._drop_unused_answers(c)
         c.stage = Stage.CONFIRMING
         return [self._summary(c)]
 
     def _confirm(self, c: Conversation, command: str) -> list[str]:
         flow = FLOWS[c.registration_type]  # type: ignore[index]
         if command in YES_WORDS:
+            c.declaration_accepted_at = self.clock()
             c.stage = Stage.DOCUMENTS
             first = next_document_step(flow, c.answers, c.documents)
             assert first is not None
@@ -183,7 +185,7 @@ class ConversationEngine:
             assert nxt is not None
             return [f"OK, let's change {step.label.lower()}.", nxt.prompt]
 
-        return ["Please reply YES if everything is correct, or the number of the answer you want to change."]
+        return ["Please reply YES to confirm and agree, or the number of the answer you want to change."]
 
     def _receive_document(self, c: Conversation, msg: IncomingMessage) -> list[str]:
         flow = FLOWS[c.registration_type]  # type: ignore[index]
@@ -291,6 +293,12 @@ class ConversationEngine:
         del c.answers[dob_key]
         return "The date of birth does not match the NIC number. Please check both."
 
+    def _drop_unused_answers(self, c: Conversation) -> None:
+        """Remove answers to questions that no longer apply, e.g. BOI dates after
+        the customer changed "registered with BOI" to No."""
+        keys = {s.key for s in field_steps(FLOWS[c.registration_type], c.answers)}  # type: ignore[index]
+        c.answers = {k: v for k, v in c.answers.items() if k in keys}
+
     def _forget_answer(self, c: Conversation, key: str) -> None:
         c.answers.pop(key, None)
         if key.endswith(".count"):
@@ -303,7 +311,12 @@ class ConversationEngine:
         lines = [f"Please check your details ({flow.label}):", ""]
         for n, step in enumerate(field_steps(flow, c.answers), start=1):
             lines.append(f"{n}. {step.label}: {c.answers.get(step.key, '-')}")
-        lines += ["", "Reply YES if everything is correct, or the number of the answer you want to change."]
+        lines += [
+            "",
+            f"By replying YES you declare: \"{DECLARATION_TEXT}\"",
+            "",
+            "Reply YES to confirm and agree, or the number of the answer you want to change.",
+        ]
         return "\n".join(lines)
 
     def _status_text(self, c: Conversation | None) -> str:

@@ -162,6 +162,12 @@ flow is missing most of its documents.
 
 ## Gaps to close before building the automation
 
+**Update:** items 1, 2 and 4 are now in the WhatsApp flow
+(`backend/app/conversation/flows.py`). The province is filled in from the
+district. Title, contact-mode and purpose answers are kept as the customer
+wrote them and still need matching to the IRD dropdown lists. Form 18 is not
+asked for yet.
+
 1. **Ask the customer for the missing mandatory fields** in the WhatsApp flow
    (bold "no" above): name with initials and title, gender, country of birth,
    preferred language and mode of communication, province / district /

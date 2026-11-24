@@ -5,6 +5,15 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+# What the customer agrees to before documents are collected. Submitting the
+# IRD form is a declaration that the information is true (IRD guide), so the
+# customer must accept this first; the acceptance time is kept on the record.
+DECLARATION_TEXT = (
+    "I confirm that these details are true, correct and complete, and I authorise "
+    "you to prepare and submit my TIN application to the Inland Revenue Department for me."
+)
+
+
 class RegistrationType(StrEnum):
     INDIVIDUAL = "INDIVIDUAL"
     SOLE_PROPRIETORSHIP = "SOLE_PROPRIETORSHIP"
@@ -58,6 +67,7 @@ class Conversation(BaseModel):
     answers: dict[str, str | int] = Field(default_factory=dict)
     documents: dict[str, MediaRef] = Field(default_factory=dict)
     customer_ref: str | None = None
+    declaration_accepted_at: datetime | None = None
     # Pending corrections, first one is asked now; keys already re-sent this round.
     corrections: list[CorrectionItem] = Field(default_factory=list)
     corrected_keys: list[str] = Field(default_factory=list)
@@ -70,5 +80,6 @@ class Conversation(BaseModel):
         self.answers = {}
         self.documents = {}
         self.customer_ref = None
+        self.declaration_accepted_at = None
         self.corrections = []
         self.corrected_keys = []

@@ -2,7 +2,8 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from app.conversation.flows import FLOWS, document_steps
-from app.conversation.models import Conversation, MediaRef
+from app.conversation.models import DECLARATION_TEXT, Conversation, MediaRef
+from app.domain.validators import DISTRICT_PROVINCE
 from app.domain.status import Actor, RegistrationStatus
 
 
@@ -69,7 +70,7 @@ class Store(Protocol):
 
 def corrected_customer_fields(conversation: Conversation) -> dict[str, Any]:
     """Customer record fields that come from the answers, rebuilt after a correction."""
-    details = nest_answers(conversation.answers)
+    details = customer_details(conversation.answers)
     return {
         "details": details,
         "display_name": details.get("full_name") or details.get("company_name") or details.get("partnership_name"),
@@ -106,9 +107,18 @@ def nest_answers(answers: dict[str, str | int]) -> dict[str, Any]:
     return result
 
 
+def customer_details(answers: dict[str, str | int]) -> dict[str, Any]:
+    """The customer's answers, nested, plus the province, which the IRD form
+    needs and which follows directly from the district."""
+    details = nest_answers(answers)
+    if (district := details.get("district")) in DISTRICT_PROVINCE:
+        details["province"] = DISTRICT_PROVINCE[district]
+    return details
+
+
 def build_customer_record(conversation: Conversation, ref: str, now: datetime) -> dict[str, Any]:
     assert conversation.registration_type is not None
-    details = nest_answers(conversation.answers)
+    details = customer_details(conversation.answers)
     return {
         "reference": ref,
         "customer_type": conversation.registration_type.value,
@@ -122,6 +132,7 @@ def build_customer_record(conversation: Conversation, ref: str, now: datetime) -
         "registration_status": RegistrationStatus.CUSTOMER_RECEIVED.value,
         "payment_confirmed": False,
         "drive_folder_id": None,
+        "declaration": {"text": DECLARATION_TEXT, "accepted_at": conversation.declaration_accepted_at},
         "created_at": now,
         "updated_at": now,
     }
