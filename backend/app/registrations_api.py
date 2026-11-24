@@ -4,7 +4,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
 from app.auth import AdminUser, require_admin
@@ -13,9 +13,10 @@ from app.domain.status import Actor, RegistrationStatus, TransitionError
 from app.drive.organizer import FilesOrganizer, OrganizeError
 from app.firebase import get_db
 from app.reports.excel import XLSX_MIME, master_report
+from app.reports.sheet_log import RegistrationSheetLog, sync_sheet_in_background
 from app.storage.base import Store
 from app.storage.firestore_store import FirestoreStore
-from app.validation.deps import get_organizer, get_pipeline
+from app.validation.deps import get_organizer, get_pipeline, get_sheet_log
 from app.validation.pipeline import PipelineError, ValidationPipeline
 from app.whatsapp.client import WhatsAppSender, make_client
 
@@ -113,8 +114,10 @@ def download_master_report(
 @router.post("/registrations/{customer_ref}/validate")
 async def validate_registration(
     customer_ref: str,
+    background_tasks: BackgroundTasks,
     admin: AdminUser = Depends(require_admin),
     pipeline: ValidationPipeline | None = Depends(get_pipeline),
+    sheet_log: RegistrationSheetLog | None = Depends(get_sheet_log),
 ) -> dict[str, Any]:
     """Run (or re-run) AI validation for one registration and return the result."""
     if pipeline is None:
@@ -126,6 +129,7 @@ async def validate_registration(
         report = await pipeline.run(customer_ref)
     except PipelineError as err:
         raise HTTPException(status.HTTP_409_CONFLICT, str(err))
+    background_tasks.add_task(sync_sheet_in_background, sheet_log, customer_ref)
     return {
         "customer_ref": report.customer_ref,
         "outcome": report.outcome,
@@ -143,9 +147,11 @@ class NoteBody(BaseModel):
 async def approve_validation(
     customer_ref: str,
     body: NoteBody,
+    background_tasks: BackgroundTasks,
     admin: AdminUser = Depends(require_admin),
     store: Store = Depends(get_store),
     organizer: FilesOrganizer | None = Depends(get_organizer),
+    sheet_log: RegistrationSheetLog | None = Depends(get_sheet_log),
 ) -> dict[str, Any]:
     """Accept an AI result that needed review, then file the registration in Drive."""
     customer = _customer_or_404(store, customer_ref)
@@ -157,14 +163,17 @@ async def approve_validation(
 
     store.approve_validation(customer_ref, _actor(admin), body.note.strip())
     filed = await _organize(organizer, customer_ref) if organizer else None
+    background_tasks.add_task(sync_sheet_in_background, sheet_log, customer_ref)
     return {"approved": True, "drive": filed}
 
 
 @router.post("/registrations/{customer_ref}/organize")
 async def organize_registration(
     customer_ref: str,
+    background_tasks: BackgroundTasks,
     _: AdminUser = Depends(require_admin),
     organizer: FilesOrganizer | None = Depends(get_organizer),
+    sheet_log: RegistrationSheetLog | None = Depends(get_sheet_log),
 ) -> dict[str, Any]:
     """File (or retry filing) a cleared registration in Google Drive."""
     if organizer is None:
@@ -172,7 +181,9 @@ async def organize_registration(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "Google Drive filing is not configured (GOOGLE_DRIVE_ENABLED and WHATSAPP_ACCESS_TOKEN)",
         )
-    return {"drive": await _organize(organizer, customer_ref)}
+    filed = await _organize(organizer, customer_ref)
+    background_tasks.add_task(sync_sheet_in_background, sheet_log, customer_ref)
+    return {"drive": filed}
 
 
 async def _organize(organizer: FilesOrganizer, customer_ref: str) -> dict[str, Any]:
@@ -192,9 +203,11 @@ class PaymentBody(BaseModel):
 async def confirm_payment(
     customer_ref: str,
     body: PaymentBody,
+    background_tasks: BackgroundTasks,
     admin: AdminUser = Depends(require_admin),
     store: Store = Depends(get_store),
     sender: WhatsAppSender = Depends(get_admin_sender),
+    sheet_log: RegistrationSheetLog | None = Depends(get_sheet_log),
 ) -> dict[str, Any]:
     """Manual payment confirmation: the only way a registration reaches PAYMENT_CONFIRMED.
 
@@ -219,6 +232,7 @@ async def confirm_payment(
     except TransitionError as err:
         raise HTTPException(status.HTTP_409_CONFLICT, str(err))
     store.record_payment(customer_ref, _actor(admin), details)
+    background_tasks.add_task(sync_sheet_in_background, sheet_log, customer_ref)
     store.add_admin_notification(
         customer_ref, "READY_FOR_IRD", f"{customer_ref}: payment confirmed. Ready for IRD preparation."
     )

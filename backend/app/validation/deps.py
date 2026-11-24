@@ -14,6 +14,7 @@ from app.config import Settings, get_settings
 from app.drive.client import GoogleDriveClient
 from app.drive.organizer import FilesOrganizer, OrganizeError
 from app.firebase import get_db
+from app.reports.sheet_log import GoogleSheetsClient, RegistrationSheetLog, sync_sheet_in_background
 from app.storage.firestore_store import FirestoreStore
 from app.validation.compare import Outcome
 from app.validation.pipeline import PipelineError, ValidationPipeline
@@ -50,6 +51,17 @@ def get_organizer(settings: Settings = Depends(get_settings)) -> FilesOrganizer 
     )
 
 
+def get_sheet_log(settings: Settings = Depends(get_settings)) -> RegistrationSheetLog | None:
+    """Needs GOOGLE_SHEETS_ENABLED; uses the same Drive credentials as filing."""
+    if not settings.google_sheets_enabled:
+        return None
+    return RegistrationSheetLog(
+        store=FirestoreStore(get_db()),
+        client=GoogleSheetsClient(),
+        root_parent_id=settings.drive_root_folder_id or None,
+    )
+
+
 async def organize_in_background(organizer: FilesOrganizer, customer_ref: str) -> None:
     try:
         info = await organizer.organize(customer_ref)
@@ -64,6 +76,7 @@ async def run_validation_in_background(
     pipeline: ValidationPipeline,
     customer_ref: str,
     organizer: FilesOrganizer | None = None,
+    sheet_log: RegistrationSheetLog | None = None,
 ) -> None:
     try:
         report = await pipeline.run(customer_ref)
@@ -76,3 +89,5 @@ async def run_validation_in_background(
         return
     if report.outcome is Outcome.PASSED and organizer is not None:
         await organize_in_background(organizer, customer_ref)
+    # Status and AI result have changed either way; refresh the sheet row.
+    await sync_sheet_in_background(sheet_log, customer_ref)

@@ -10,7 +10,8 @@ from app.conversation.engine import ConversationEngine
 from app.firebase import get_db
 from app.storage.firestore_store import FirestoreStore
 from app.drive.organizer import FilesOrganizer
-from app.validation.deps import get_organizer, get_pipeline, run_validation_in_background
+from app.reports.sheet_log import RegistrationSheetLog, sync_sheet_in_background
+from app.validation.deps import get_organizer, get_pipeline, get_sheet_log, run_validation_in_background
 from app.validation.pipeline import ValidationPipeline
 from app.whatsapp.client import WhatsAppSender, make_client
 from app.whatsapp.parser import parse_messages
@@ -52,6 +53,7 @@ async def receive_webhook(
     sender: WhatsAppSender = Depends(get_sender),
     pipeline: ValidationPipeline | None = Depends(get_pipeline),
     organizer: FilesOrganizer | None = Depends(get_organizer),
+    sheet_log: RegistrationSheetLog | None = Depends(get_sheet_log),
 ) -> dict[str, str]:
     app_secret = settings.whatsapp_app_secret.get_secret_value()
     if not app_secret:
@@ -72,11 +74,13 @@ async def receive_webhook(
             for reply in result.replies:
                 await sender.send_text(message.wa_id, reply)
             if result.created_ref:
+                # Background tasks run in order: the row appears before validation starts.
+                background_tasks.add_task(sync_sheet_in_background, sheet_log, result.created_ref)
                 if pipeline is not None:
                     # Runs after the 200 response, so Meta is not kept waiting.
                     # TODO: move to Celery once Redis is set up.
                     background_tasks.add_task(
-                        run_validation_in_background, pipeline, result.created_ref, organizer
+                        run_validation_in_background, pipeline, result.created_ref, organizer, sheet_log
                     )
                 else:
                     log.warning(

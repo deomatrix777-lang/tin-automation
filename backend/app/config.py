@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     google_drive_enabled: bool = False
     drive_root_folder_id: str = ""  # empty = top of the signed-in user's My Drive
 
+    # Live Google Sheet with one row per registration (same Drive credentials).
+    google_sheets_enabled: bool = False
+
     # Sent to the customer on WhatsApp once documents are verified.
     payment_instructions: str = ""
 

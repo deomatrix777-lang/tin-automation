@@ -9,7 +9,7 @@ from app.domain.status import Actor, RegistrationStatus
 from app.drive.organizer import FilesOrganizer
 from app.main import app
 from app.registrations_api import get_admin_sender, get_store
-from app.validation.deps import get_organizer
+from app.validation.deps import get_organizer, get_sheet_log
 from tests.fakes import WA_ID, FakeDownloader, FakeSender, store_with_individual
 from tests.test_excel_and_organizer import FakeDrive
 
@@ -24,6 +24,7 @@ def env():
     app.dependency_overrides[get_store] = lambda: store
     app.dependency_overrides[get_admin_sender] = lambda: sender
     app.dependency_overrides[get_organizer] = lambda: FilesOrganizer(store, FakeDrive(), FakeDownloader(), sender)
+    app.dependency_overrides[get_sheet_log] = lambda: None
     yield TestClient(app), store, ref, sender
     app.dependency_overrides.clear()
 
