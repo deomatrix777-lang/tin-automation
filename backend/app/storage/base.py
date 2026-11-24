@@ -3,7 +3,7 @@ from typing import Any, Protocol
 
 from app.conversation.flows import FLOWS, document_steps
 from app.conversation.models import DECLARATION_TEXT, Conversation, MediaRef
-from app.domain.validators import DISTRICT_PROVINCE
+from app.domain.ird_lists import province_of
 from app.domain.status import Actor, RegistrationStatus
 
 
@@ -116,8 +116,8 @@ def customer_details(answers: dict[str, str | int]) -> dict[str, Any]:
     """The customer's answers, nested, plus the province, which the IRD form
     needs and which follows directly from the district."""
     details = nest_answers(answers)
-    if (district := details.get("district")) in DISTRICT_PROVINCE:
-        details["province"] = DISTRICT_PROVINCE[district]
+    if province := province_of(details.get("district")):
+        details["province"] = province
     return details
 
 

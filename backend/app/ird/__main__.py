@@ -5,6 +5,12 @@
         click Next; the form is then filled in and the documents attached.
         You check it, authorise in the dashboard, and submit it yourself.
 
+    .venv/bin/python -m app.ird learn --type "INDIVIDUAL LOCAL" --places --gn
+        Read-only. After you pass the CAPTCHA, records every field (including
+        hidden pop-ups), the buttons and upload boxes, fields that appear after
+        a Yes answer, and the IRD's province / district / DS / GN lists, into
+        app/ird/knowledge/. Nothing is typed, pressed or saved.
+
     .venv/bin/python -m app.ird inspect --type "INDIVIDUAL LOCAL" --out form.json
         Read-only. After you pass the CAPTCHA, saves every label, input and
         dropdown option on the form to form.json, to check the field names
@@ -17,6 +23,7 @@ import getpass
 import json
 import logging
 import sys
+from pathlib import Path
 from typing import Any
 
 from app.config import get_settings
@@ -47,6 +54,57 @@ class StoredDocuments:
         return media.data, media.mime_type or document.get("mime_type", "")
 
 
+KNOWLEDGE_DIR = Path(__file__).parent / "knowledge"
+
+
+async def _learn(args) -> int:
+    from app.ird.learn import learn_form, save
+
+    portal = await PlaywrightPortal.launch()
+    try:
+        opened = await portal.open_registration(args.type)
+        if opened.status != "filled":
+            print(f"Could not choose {args.type}: {opened.detail}", file=sys.stderr)
+            return 1
+        print("In the browser: type the CAPTCHA and click Next. Then wait; do not type in the form.")
+        await portal.wait_for_form()
+        knowledge = await learn_form(portal, args.type, places=args.places, with_gn=args.gn)
+    finally:
+        await portal.close()
+    KNOWLEDGE_DIR.mkdir(exist_ok=True)
+    name = args.type.lower().replace(" ", "_")
+    if "places" in knowledge:
+        save(knowledge.pop("places"), str(KNOWLEDGE_DIR / "places.json"))
+        print(f"Saved place lists to {KNOWLEDGE_DIR / 'places.json'}")
+    (KNOWLEDGE_DIR / "raw").mkdir(exist_ok=True)
+    raw = KNOWLEDGE_DIR / "raw" / f"{name}.json"
+    save(knowledge, str(raw))
+    print(f"Saved {len(knowledge['controls'])} controls to {raw}")
+    return 0
+
+
+async def _rehearse(args) -> int:
+    from dataclasses import asdict
+
+    from app.ird.rehearsal import rehearse
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    portal = await PlaywrightPortal.launch()
+    try:
+        results = await rehearse(portal, args.type, out)
+        print("\nRehearsal results (nothing was submitted):")
+        for r in results:
+            print(f"  {r.status:9} {r.label}{f' ({r.section})' if r.section else ''}: {r.value or ''} {r.detail}".rstrip())
+        (out / f"rehearsal_{args.type.lower()}.json").write_text(
+            json.dumps([asdict(r) for r in results], indent=2))
+        print("\nLook at the form in the browser, then close it. Do not press Next.")
+        await portal.wait_until_closed()
+    finally:
+        await portal.close()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.ird", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -57,7 +115,18 @@ def main(argv: list[str] | None = None) -> int:
     insp.add_argument("reference", nargs="?", help="use this registration's type")
     insp.add_argument("--type", help='IRD registration type, e.g. "INDIVIDUAL LOCAL"')
     insp.add_argument("--out", default="ird_form.json")
+    lrn = sub.add_parser("learn", help="record how the form works (read-only)")
+    lrn.add_argument("--type", required=True, help='IRD registration type, e.g. "INDIVIDUAL LOCAL"')
+    lrn.add_argument("--places", action="store_true", help="also read the province/district/DS lists")
+    lrn.add_argument("--gn", action="store_true", help="with --places, also read every GN division list")
+    reh = sub.add_parser("rehearse", help="fill the live form with sample data, never submit")
+    reh.add_argument("--type", required=True, choices=["INDIVIDUAL", "PRIVATE_LIMITED_COMPANY", "PARTNERSHIP"])
+    reh.add_argument("--out", default=".", help="folder for the screenshot and report")
     args = parser.parse_args(argv)
+    if args.command == "learn":
+        return asyncio.run(_learn(args))
+    if args.command == "rehearse":
+        return asyncio.run(_rehearse(args))
     logging.basicConfig(level=logging.WARNING)
 
     settings = get_settings()

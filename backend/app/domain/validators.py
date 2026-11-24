@@ -207,17 +207,23 @@ def validate_name_with_initials(raw: str) -> str:
 # ---------- Fixed choices ----------
 
 
-def choice(options: tuple[str, ...]):
-    """Accept the option's number (1, 2, ...) or its text, any case. Returns the option text."""
-    by_text = {o.casefold(): o for o in options}
+def _key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", text.casefold())
+
+
+def choice(options: tuple[str, ...], error: str | None = None):
+    """Accept the option's number (1, 2, ...) or its text (case, spaces and
+    punctuation ignored). Returns the option text exactly as listed."""
+    by_text = {_key(o): o for o in options}
 
     def validate(raw: str) -> str:
-        text = _squash(raw).casefold().rstrip(".")
+        text = _squash(raw)
         if text.isdigit() and 1 <= int(text) <= len(options):
             return options[int(text) - 1]
-        if text in by_text:
-            return by_text[text]
-        raise ValidationError("Please reply with one of the numbers below.")
+        if _key(text) in by_text:
+            return by_text[_key(text)]
+        raise ValidationError(error and f"That is not in the IRD's list. {error}"
+                              or "Please reply with one of the numbers below.")
 
     return validate
 
@@ -229,27 +235,3 @@ def numbered(question: str, options: tuple[str, ...]) -> str:
 
 YES_NO = ("Yes", "No")
 validate_yes_no = choice(YES_NO)
-
-PROVINCES = (
-    "Western", "Central", "Southern", "Northern", "Eastern",
-    "North Western", "North Central", "Uva", "Sabaragamuwa",
-)
-DISTRICTS = (
-    "Ampara", "Anuradhapura", "Badulla", "Batticaloa", "Colombo", "Galle", "Gampaha",
-    "Hambantota", "Jaffna", "Kalutara", "Kandy", "Kegalle", "Kilinochchi", "Kurunegala",
-    "Mannar", "Matale", "Matara", "Monaragala", "Mullaitivu", "Nuwara Eliya", "Polonnaruwa",
-    "Puttalam", "Ratnapura", "Trincomalee", "Vavuniya",
-)
-DISTRICT_PROVINCE = {
-    "Colombo": "Western", "Gampaha": "Western", "Kalutara": "Western",
-    "Kandy": "Central", "Matale": "Central", "Nuwara Eliya": "Central",
-    "Galle": "Southern", "Matara": "Southern", "Hambantota": "Southern",
-    "Jaffna": "Northern", "Kilinochchi": "Northern", "Mannar": "Northern",
-    "Mullaitivu": "Northern", "Vavuniya": "Northern",
-    "Ampara": "Eastern", "Batticaloa": "Eastern", "Trincomalee": "Eastern",
-    "Kurunegala": "North Western", "Puttalam": "North Western",
-    "Anuradhapura": "North Central", "Polonnaruwa": "North Central",
-    "Badulla": "Uva", "Monaragala": "Uva",
-    "Kegalle": "Sabaragamuwa", "Ratnapura": "Sabaragamuwa",
-}
-validate_district = choice(DISTRICTS)

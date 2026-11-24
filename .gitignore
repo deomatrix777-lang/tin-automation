@@ -23,3 +23,6 @@ ui-debug.log
 
 # OS
 .DS_Store
+
+# Raw IRD form dumps from `python -m app.ird learn` (large; regenerate when needed)
+backend/app/ird/knowledge/raw/

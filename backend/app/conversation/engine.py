@@ -21,6 +21,8 @@ from app.conversation.flows import (
 )
 from app.conversation.models import DECLARATION_TEXT, Conversation, IncomingMessage, RegistrationType, Stage
 from app.domain.status import CUSTOMER_STATUS_TEXT
+from app.domain.ird_lists import _norm as search_key
+from app.domain.ird_lists import search as ird_search
 from app.domain.validators import ValidationError, parse_nic, validate_phone
 from app.storage.base import Store
 
@@ -151,10 +153,18 @@ class ConversationEngine:
         if msg.kind != "text" or not msg.text:
             return ["Please type your answer. I will ask for documents after your details.", step.prompt]
 
-        try:
-            c.answers[step.key] = self._validate(step, msg.text, c)
-        except ValidationError as err:
-            return [str(err), step.prompt]
+        if step.search:
+            picked, replies = self._search_step(c, step, msg.text)
+            if picked is None:
+                return replies
+            c.answers[step.key] = picked
+        else:
+            try:
+                c.answers[step.key] = self._validate(step, msg.text, c)
+            except ValidationError as err:
+                return [str(err), step.prompt]
+        # A changed answer can make later ones invalid (e.g. a new district has other DS divisions).
+        self._drop_unused_answers(c)
 
         if problem := self._check_nic_matches_dob(c, step.key):
             nxt = next_field_step(flow, c.answers)
@@ -293,11 +303,38 @@ class ConversationEngine:
         del c.answers[dob_key]
         return "The date of birth does not match the NIC number. Please check both."
 
+    def _search_step(self, c: Conversation, step, text: str) -> tuple[str | None, list[str]]:
+        """Search questions (GN division, business activity): the customer sends
+        words, picks a number from the matches, or sends other words."""
+        shown = c.search_results.get(step.key, [])
+        typed = text.strip()
+        if typed.isdigit() and shown:
+            n = int(typed)
+            if 1 <= n <= len(shown):
+                c.search_results.pop(step.key, None)
+                return shown[n - 1], []
+            return None, [f"Please reply with a number from 1 to {len(shown)}, or send other words."]
+        exact = [o for o in step.options or () if search_key(o) == search_key(typed)]
+        if len(exact) == 1:
+            c.search_results.pop(step.key, None)
+            return exact[0], []
+        found = ird_search(step.options or (), typed)
+        if not found:
+            return None, ["I could not find that in the IRD's list. Please try other words.", step.prompt]
+        c.search_results[step.key] = found
+        lines = ["Which one? Reply with the number, or send other words to search again:"]
+        lines += [f"{i}. {o}" for i, o in enumerate(found, start=1)]
+        return None, ["\n".join(lines)]
+
     def _drop_unused_answers(self, c: Conversation) -> None:
-        """Remove answers to questions that no longer apply, e.g. BOI dates after
-        the customer changed "registered with BOI" to No."""
-        keys = {s.key for s in field_steps(FLOWS[c.registration_type], c.answers)}  # type: ignore[index]
-        c.answers = {k: v for k, v in c.answers.items() if k in keys}
+        """Remove answers that no longer apply: questions that are now skipped
+        (e.g. BOI dates after "registered with BOI" became No), and list answers
+        that are not in the new list (e.g. a DS division after the district changed)."""
+        steps = {s.key: s for s in field_steps(FLOWS[c.registration_type], c.answers)}  # type: ignore[index]
+        c.answers = {
+            k: v for k, v in c.answers.items()
+            if k in steps and (steps[k].options is None or v in steps[k].options)
+        }
 
     def _forget_answer(self, c: Conversation, key: str) -> None:
         c.answers.pop(key, None)

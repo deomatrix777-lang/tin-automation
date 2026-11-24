@@ -85,11 +85,11 @@ async def test_upload_and_buttons_untouched(portal, tmp_path):
     nic = tmp_path / "nic.jpg"
     nic.write_bytes(b"fake")
 
-    # "Document Type" is also a table header; the one with a dropdown is used.
-    r = await portal.upload(Upload("nic_front", "NIC (front)", ("NATIONAL IDENTITY CARD", "NIC")), nic)
+    # "Document Type" is also a table header; the row with the dropdowns is used.
+    r = await portal.upload(Upload("nic_front", "NIC (front)", ("NIC", "NATIONAL IDENTITY CARD")), nic)
     assert r.status == "filled", r.detail
-    assert await p.eval_on_selector("#subtype", "e => e.value") == "NIC"
-    assert await p.eval_on_selector("#files", "e => e.files[0].name") == "nic.jpg"
+    assert await p.eval_on_selector("#TPR001B1_0_docsubtype", "e => e.value") == "NATIONAL IDENTITY CARD"
+    assert "nic.jpg" in await p.inner_text("#TPR001B1_0_tbl")
 
     await portal.fill(fill("Purpose of registration", "dropdown", "Tax purpose"))
     assert await p.evaluate("() => [window.saved, window.submitted]") == [None, None]
@@ -108,3 +108,46 @@ async def test_known_element_ids_come_first(portal):
     # An id that is not on the page falls back to the label.
     fallback = FieldFill("Gender", "dropdown", "Female", "test", ids=("no-such-id",))
     assert (await portal.fill(fallback)).status == "filled"
+
+
+async def test_learn_reads_hidden_controls_without_typing(portal):
+    from app.ird.learn import learn_form
+
+    # Before the CAPTCHA step the details are hidden, so they must still be listed.
+    await portal.page.goto(FORM.as_uri())
+    knowledge = await learn_form(portal, "INDIVIDUAL LOCAL")
+    by_id = {c["id"]: c for c in knowledge["controls"]}
+    assert by_id["full"]["visible"] is False and "Full name" in by_id["full"]["label"]
+    assert by_id["gender"]["options"] == ["", "MALE", "FEMALE"]
+    assert by_id["res"]["maxlength"] == 12
+    assert any(b["id"] == "submitBtn" for b in knowledge["buttons"])
+    assert knowledge["file_inputs"] == []  # created only when Select Files is pressed
+    assert await portal.page.input_value("#full") == ""
+
+
+async def test_type_is_chosen_again_after_a_wrong_captcha(portal):
+    import asyncio
+
+    await portal.open_registration("INDIVIDUAL LOCAL", url=FORM.as_uri())
+    messages = []
+    portal.say = messages.append
+    waiting = asyncio.create_task(portal.wait_for_form(timeout_s=10))
+    # The IRD page reloads after a wrong CAPTCHA with the type cleared.
+    await portal.page.eval_on_selector("#EntityCode", "e => { e.value = ''; }")
+    await asyncio.sleep(1.5)
+    assert await portal.page.eval_on_selector("#EntityCode", "e => e.value") == "1"
+    assert "chosen again" in messages[0]
+    await portal.page.click("#captchaNext")  # the person retypes the CAPTCHA
+    await waiting
+
+
+async def test_form_for_the_wrong_type_is_refused(portal):
+    import pytest as _pytest
+
+    from app.ird.portal import PortalError
+
+    await portal.open_registration("INDIVIDUAL LOCAL", url=FORM.as_uri())
+    await portal.page.select_option("#EntityCode", "3")  # REGISTERED COMPANY
+    await portal.page.click("#captchaNext")
+    with _pytest.raises(PortalError, match="not \"INDIVIDUAL LOCAL\""):
+        await portal.wait_for_form(timeout_s=5)

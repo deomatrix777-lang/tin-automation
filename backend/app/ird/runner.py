@@ -191,11 +191,29 @@ class IrdPreparation:
         return paths
 
     async def _fill(self, portal: Portal, plan: FormPlan, paths: dict[str, Path], report: RunReport) -> None:
+        await self._fill_steps(portal, plan, paths, report)
+
+    @classmethod
+    async def _fill_steps(cls, portal: Portal, plan: FormPlan, paths: dict[str, Path], report: RunReport) -> None:
+        seen = set(await portal.page_messages())
         for item in plan.fills:
             report.results.append(await portal.fill(item))
+            await cls._check_page(portal, item.label, seen, report)
         for item in plan.uploads:
             if item.doc_key in paths:
                 report.results.append(await portal.upload(item, paths[item.doc_key]))
+                await cls._check_page(portal, item.label, seen, report)
+
+    @staticmethod
+    async def _check_page(portal: Portal, after: str, seen: set[str], report: RunReport) -> None:
+        """Record new messages from the page, and stop if the form is gone
+        (for example the IRD showed an error page)."""
+        for message in set(await portal.page_messages()) - seen:
+            seen.add(message)
+            report.results.append(FillResult(f"Message from the IRD page after {after}", None, "error",
+                                             detail=message))
+        if (instead := await portal.form_present()) is not None:
+            raise PortalError(f"The IRD form closed after {after}. The page shows: {instead}")
 
     async def _fail(self, ref: str, report: RunReport, err: Exception) -> None:
         log.exception("IRD preparation for %s failed", ref)

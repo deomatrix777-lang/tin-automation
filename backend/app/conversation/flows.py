@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from app.conversation.models import RegistrationType
+from app.domain import ird_lists as ird
 from app.domain import validators as v
 
 
@@ -29,6 +30,10 @@ class Field:
     validate: Callable[[str], str | int]
     allow_same_phone: bool = False
     when: Condition | None = None  # skip the question unless this is true
+    # Answer must be one of these (an IRD list), worked out from earlier answers.
+    options: Callable[[Answers], tuple[str, ...]] | None = None
+    listed: bool = True  # show the options as a numbered list (else the customer types one)
+    search: bool = False  # too many to list: the customer sends words and picks from matches
 
 
 @dataclass(frozen=True)
@@ -67,6 +72,8 @@ class Step:
     prompt: str
     validate: Callable[[str], str | int]
     allow_same_phone: bool = False
+    options: tuple[str, ...] | None = None  # the allowed answers, when it is a list
+    search: bool = False
 
 
 @dataclass(frozen=True)
@@ -189,17 +196,23 @@ SPOUSE_NIC = Field(
 )
 
 
+FROM_OPTIONS = str  # placeholder: fields with options are checked against them instead
+
+
 def location_fields(about: str) -> tuple[Field, ...]:
-    """District, divisional secretariat and Grama Niladhari division of an address.
-    The IRD also asks for the province, which follows from the district."""
+    """District, divisional secretariat and Grama Niladhari division of an address,
+    from the IRD's own lists, so they match the form exactly. The IRD also asks
+    for the province, which follows from the district."""
     return (
         Field("district", "District", f"Which district is {about} in? (for example Colombo, Kandy or Galle)",
-              v.validate_district),
-        Field("ds_division", "Divisional secretariat", f"Which divisional secretariat (DS) division is {about} in?",
-              v.free_text(2, 80, "Please send the name of the divisional secretariat division.")),
+              FROM_OPTIONS, options=lambda a: ird.districts(), listed=False),
+        Field("ds_division", "Divisional secretariat",
+              f"Which divisional secretariat (DS) division is {about} in?",
+              FROM_OPTIONS, options=lambda a: ird.ds_divisions(a.get("district"))),
         Field("gn_division", "Grama Niladhari division",
-              f"Which Grama Niladhari (GN) division is {about} in? (name or number)",
-              v.free_text(1, 80, "Please send the name or number of the Grama Niladhari division.")),
+              f"Which Grama Niladhari (GN) division is {about} in? Send its name.",
+              FROM_OPTIONS, options=lambda a: ird.gn_divisions(a.get("district"), a.get("ds_division")),
+              search=True),
     )
 
 
@@ -212,8 +225,22 @@ BUSINESS_REG_NO = Field(
 BUSINESS_ADDRESS = Field("business_address", "Business address", "What is the business address?", v.validate_address)
 PRINCIPAL_ACTIVITY = Field(
     "principal_activity", "Main business activity",
-    "What is the main activity of the business? (for example: retail shop, construction, IT services)",
-    v.free_text(3, 200, "Please describe the main business activity in a few words."),
+    "What is the main activity of the business? Send a few words, for example: grocery, hardware, "
+    "restaurant, software, construction.",
+    FROM_OPTIONS, options=lambda a: ird.business_activities(), search=True,
+)
+COMPANY_SALUTATION = Field(  # IRD list (68 options); these are the ones that suit a company
+    "salutation", "Letters addressed to",
+    v.numbered("Who should IRD letters to the company be addressed to?",
+               CO_SAL := ("THE MANAGING DIRECTOR", "THE DIRECTOR", "THE CHAIRMAN", "THE GENERAL MANAGER",
+                          "THE SECRETARY")),
+    v.choice(CO_SAL),
+)
+PARTNERSHIP_SALUTATION = Field(
+    "salutation", "Letters addressed to",
+    v.numbered("Who should IRD letters to the partnership be addressed to?",
+               PT_SAL := ("THE MANAGING PARTNER", "THE PRECEDENT PARTNER")),
+    v.choice(PT_SAL),
 )
 COMMENCEMENT = Field(
     "commencement_date", "Date business started", "On what date did the business start? (DD/MM/YYYY)",
@@ -296,6 +323,7 @@ FLOWS: dict[RegistrationType, Flow] = {
         "Partnership",
         (
             Field("partnership_name", "Partnership name", "What is the registered name of the partnership?", v.validate_organisation_name),
+            PARTNERSHIP_SALUTATION,
             BUSINESS_REG_NO,
             BUSINESS_ADDRESS,
             *location_fields("the business address"),
@@ -321,6 +349,7 @@ FLOWS: dict[RegistrationType, Flow] = {
         "Private Limited Company",
         (
             Field("company_name", "Company name", "What is the registered company name?", v.validate_organisation_name),
+            COMPANY_SALUTATION,
             Field(
                 "company_reg_no",
                 "Company registration number",
@@ -377,6 +406,17 @@ FLOWS: dict[RegistrationType, Flow] = {
 }
 
 
+def _step(item: Field, answers: Answers) -> Step:
+    if item.options is None:
+        return Step(item.key, item.label, item.prompt, item.validate, item.allow_same_phone)
+    opts = item.options(answers)
+    if item.search:
+        return Step(item.key, item.label, item.prompt, v.choice(opts), options=opts, search=True)
+    prompt = v.numbered(item.prompt, opts) if item.listed else item.prompt
+    return Step(item.key, item.label, prompt, v.choice(opts, error=None if item.listed else item.prompt),
+                options=opts)
+
+
 def _who(group: Group, index: int, count: int) -> str:
     return f"{group.item_label} {index + 1}" if count > 1 else group.item_label.lower()
 
@@ -387,7 +427,7 @@ def field_steps(flow: Flow, answers: dict[str, str | int]) -> Iterator[Step]:
         if isinstance(item, Field):
             if item.when is not None and not item.when(answers):
                 continue
-            yield Step(item.key, item.label, item.prompt, item.validate, item.allow_same_phone)
+            yield _step(item, answers)
             continue
 
         count_key = f"{item.key}.count"

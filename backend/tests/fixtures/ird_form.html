@@ -27,12 +27,28 @@
   <table><tr><td><label>* BOI registered</label></td>
     <td><input type="radio" name="boi" id="boiY"><label for="boiY">Yes</label>
         <input type="radio" name="boi" id="boiN"><label for="boiN">No</label></td></tr></table>
-  <table class="grid"><tr><th>Document Type</th><th>Sub Document Type</th></tr></table>
+  <!-- Upload row as on the live form: type, sub-type and a Select Files button that
+       creates a hidden file input and opens the picker. -->
   <table>
-    <tr><td><label>Document Type</label></td><td><select id="doctype"><option></option><option>SUPPORTING DOCUMENT</option></select></td></tr>
-    <tr><td><label>Sub Document Type</label></td><td><select id="subtype"><option></option><option>NIC</option><option>AW BILL</option></select></td></tr>
+    <tr><td><label>Document Type</label></td><td><select id="TPR001B1_0_doctype"><option></option><option>SUPPORTING DOCUMENT</option></select></td>
+        <td><label>Sub Document Type</label></td><td><select id="TPR001B1_0_docsubtype"><option></option><option>AW BILL</option><option>NATIONAL IDENTITY CARD</option></select></td>
+        <td><input type="button" id="TPR001B1_0_btn" value="Select Files" onclick="pickFile()"></td></tr>
   </table>
-  <div id="uploaddiv"><input type="file" id="files"></div>
+  <div id="uploaddiv"></div>
+  <table id="TPR001B1_0_tbl"><tr><th>Document Type</th><th>Document Name</th></tr></table>
+  <script>
+    function pickFile() {
+      const f = document.createElement('input');
+      f.type = 'file'; f.style.display = 'none';
+      f.onchange = () => {
+        const r = document.createElement('tr');
+        r.innerHTML = '<td>SUPPORTING DOCUMENT</td><td>' + f.files[0].name + '</td>';
+        document.getElementById('TPR001B1_0_tbl').appendChild(r);
+      };
+      document.getElementById('uploaddiv').appendChild(f);
+      f.click();
+    }
+  </script>
   <table><tr><td><label>* Purpose of registration</label></td><td><select id="purpose"><option></option><option>TAX PURPOSE</option></select></td></tr></table>
   <button type="button" id="saveBtn" onclick="window.saved = true">Save</button>
   <button type="button" id="submitBtn" onclick="window.submitted = true">Submit</button>

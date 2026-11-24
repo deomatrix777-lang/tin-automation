@@ -71,6 +71,8 @@ class Conversation(BaseModel):
     # Pending corrections, first one is asked now; keys already re-sent this round.
     corrections: list[CorrectionItem] = Field(default_factory=list)
     corrected_keys: list[str] = Field(default_factory=list)
+    # Matches last shown for a search question (e.g. GN division), keyed by step key.
+    search_results: dict[str, list[str]] = Field(default_factory=dict)
     processed_message_ids: list[str] = Field(default_factory=list)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
@@ -83,3 +85,4 @@ class Conversation(BaseModel):
         self.declaration_accepted_at = None
         self.corrections = []
         self.corrected_keys = []
+        self.search_results = {}

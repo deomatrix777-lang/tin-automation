@@ -65,7 +65,7 @@ def answer_person(chat: Chat, *, address_on_nic: str = "yes", lives_there: str =
     chat.say("12 Galle Road, Colombo 03")
     chat.say("colombo")
     chat.say("Thimbirigasyaya")
-    chat.say("Kollupitiya 640")
+    chat.say("Kollupitiya")  # exact IRD name: accepted without a list
     chat.say(address_on_nic)
     replies = chat.say(lives_there)
     if lives_there.lower() == "no":
@@ -95,7 +95,7 @@ def test_individual_registration_end_to_end():
     assert "2. Title: Mr" in summary
     assert "4. NIC number: 851234567V" in summary
     assert "5. Date of birth: 1985-05-02" in summary
-    assert "15. District: Colombo" in summary
+    assert "15. District: COLOMBO" in summary
     assert "21. Contact number: +94771234567" in summary
     assert "Residential address" not in summary  # lives at the permanent address
     assert "authorise you to prepare and submit my TIN application" in summary
@@ -118,7 +118,7 @@ def test_individual_registration_end_to_end():
     assert record["registration_status"] == "CUSTOMER_RECEIVED"
     assert record["payment_confirmed"] is False
     assert record["details"]["nic"] == "851234567V"
-    assert record["details"]["province"] == "Western"  # follows from the district
+    assert record["details"]["province"] == "WESTERN"  # follows from the district
     assert record["details"]["preferred_language"] == "English"
     assert record["declaration"]["accepted_at"] == NOW
     assert [d["doc_key"] for d in chat.store.documents] == ["nic_front", "nic_back"]
@@ -201,14 +201,16 @@ def test_company_with_two_directors():
     chat.say("Hi")
     chat.say("4")
     chat.say("Lanka Traders (Private) Limited")
+    chat.say("1")  # letters to THE MANAGING DIRECTOR
     chat.say("pv 12345")
     chat.say("10/01/2020")  # incorporation
     chat.say("01/02/2020")  # commencement
-    chat.say("Wholesale of spices")
+    assert "1. 472170 RETAIL SALE OF SPICES ISS" in chat.say("wholesale spices")[0]
+    chat.say("1")
     chat.say("45 Main Street, Kandy")
     chat.say("Kandy")
-    chat.say("Gangawata Korale")
-    chat.say("Mahaiyawa")
+    chat.say("Kandy Four Gravets & Gangawata Korale")
+    chat.say("Aniwatta East")
     chat.say("no")  # address not changed
     chat.say("no")  # not BOI
     chat.say("no")  # no parent company
@@ -251,12 +253,14 @@ def test_partnership_needs_two_partners():
     chat.say("Hi")
     chat.say("3")
     chat.say("Perera Brothers")
+    chat.say("1")  # THE MANAGING PARTNER
     chat.say("WP/CMB/1234")
     chat.say("78 Temple Road, Galle")
     chat.say("Galle")
     chat.say("Galle Four Gravets")
-    chat.say("Fort")
-    chat.say("Hardware shop")
+    chat.say("Bope East")
+    chat.say("hardware")
+    chat.say("1")
     chat.say("01/03/2019")
     chat.say("no")  # not BOI
     replies = chat.say("1")
@@ -318,3 +322,32 @@ def test_bad_choice_is_asked_again():
     replies = chat.say("King")
     assert replies[0] == "Please reply with one of the numbers below."
     assert "1. Mr" in replies[1]
+
+
+def test_place_answers_come_from_the_ird_lists():
+    chat = Chat()
+    start_individual(chat)
+    for answer in ("John Perera", "1", "J. Perera", "851234567V", "02/05/1985", "male", "Sri Lanka", "1",
+                   "citizen", "no", "single", "14", "Business", "12 Galle Road, Colombo 03"):
+        chat.say(answer)
+    assert "not in the IRD's list" in chat.say("Colombo 3")[0]
+    ds_prompt = chat.say("colombo")[0]
+    assert "13. SRI JAYAWARDANAPURA KOTTE" in ds_prompt
+    chat.say("12")  # THIMBIRIGASYAYA
+    gn = chat.say("kollu")[0]
+    assert gn.startswith("Which one?") and "1. KOLLUPITIYA" in gn
+    chat.say("1")
+    answers = chat.conversation.answers
+    assert (answers["district"], answers["ds_division"], answers["gn_division"]) == (
+        "COLOMBO", "THIMBIRIGASYAYA", "KOLLUPITIYA")
+    assert chat.conversation.search_results == {}
+
+
+def test_changing_district_asks_for_ds_and_gn_again():
+    chat = Chat()
+    start_individual(chat)
+    answer_individual_details(chat)
+    chat.say("15")  # district
+    replies = chat.say("Kandy")
+    assert "divisional secretariat" in replies[0] and "AKURANA" in replies[0]
+    assert "ds_division" not in chat.conversation.answers and "gn_division" not in chat.conversation.answers

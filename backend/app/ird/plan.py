@@ -15,9 +15,9 @@ Rules:
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from app.domain.validators import DISTRICT_PROVINCE
+from app.domain.ird_lists import province_of
 
-Kind = Literal["text", "date", "dropdown", "radio", "title_text"]
+Kind = Literal["text", "date", "dropdown", "radio", "title_text", "autocomplete"]
 
 # Registration type dropdown on the first screen: our type → IRD option text.
 IRD_REGISTRATION_TYPE = {
@@ -152,7 +152,7 @@ def build_plan(customer: dict[str, Any], documents: list[dict[str, Any]]) -> For
               ids=("MarriedIN_SINGLE", "MarriedIN_MARRIED")),
             F("Address (English)", "text", d.get("address"), "address", "PERMANENT ADDRESS",
               ids=(OFFICIAL + "StreetName1",)),
-            F("Province", "dropdown", DISTRICT_PROVINCE.get(d.get("district", "")), "province (from district)",
+            F("Province", "dropdown", province_of(d.get("district")), "province (from district)",
               ids=(CITY + "ProvinceCode",)),
             F("District", "dropdown", d.get("district"), "district", ids=(CITY + "DistrictCode",)),
             F("Divisional secretariat", "dropdown", d.get("ds_division"), "ds_division",
@@ -192,7 +192,7 @@ def build_plan(customer: dict[str, Any], documents: list[dict[str, Any]]) -> For
         if ctype == "SOLE_PROPRIETORSHIP":
             plan.manual.append(
                 "Click Add Business and enter: name {business_name}; registration no. {business_reg_no}; "
-                "main activity \"{principal_activity}\" (choose the matching IRD activity); started "
+                "main activity {principal_activity} (as listed by the IRD); started "
                 "{commencement}; BOI registered {boi}; main business {primary}; address {business_address}. "
                 "Then Save.".format(
                     business_name=d.get("business_name"), business_reg_no=d.get("business_reg_no"),
@@ -224,7 +224,7 @@ def build_plan(customer: dict[str, Any], documents: list[dict[str, Any]]) -> For
             F("BOI registered", "radio", boi, "boi_registered", ids=("BoiRegisteredIn_Y", "BoiRegisteredIn_N")),
             F("Address (English)", "text", d.get("registered_address" if is_company else "business_address"),
               "registered_address" if is_company else "business_address", ids=(REGISTERED + "StreetName1",)),
-            F("Province", "dropdown", DISTRICT_PROVINCE.get(d.get("district", "")), "province (from district)",
+            F("Province", "dropdown", province_of(d.get("district")), "province (from district)",
               ids=(CITY + "ProvinceCode",)),
             F("District", "dropdown", d.get("district"), "district", ids=(CITY + "DistrictCode",)),
             F("Divisional secretariat", "dropdown", d.get("ds_division"), "ds_division",
@@ -252,15 +252,17 @@ def build_plan(customer: dict[str, Any], documents: list[dict[str, Any]]) -> For
                 plan.manual.append(
                     f"Parent company: {d.get('parent_location')}, ROC/TIN {d.get('parent_reference')}."
                 )
-        if boi == "Yes":  # these appear only after BOI = Yes; ids not seen yet, so labels are used
+        if boi == "Yes":  # these appear once BOI = Yes is ticked (ticked above)
             plan.fills += [
-                F("BOI start date", "date", ird_date(d.get("boi_start")), "boi_start"),
-                F("BOI end date", "date", ird_date(d.get("boi_end")), "boi_end"),
+                F("BOI start date", "date", ird_date(d.get("boi_start")), "boi_start", ids=(m + "BoiStartDate",)),
+                F("BOI end date", "date", ird_date(d.get("boi_end")), "boi_end", ids=(m + "BoiEndDate",)),
             ]
-        plan.manual += [
-            "Choose the Salutation (the form requires one).",
-            f"Principal activity of business: type and choose the IRD activity that matches "
-            f"\"{d.get('principal_activity') or '-'}\".",
+        # Type-ahead boxes. The second id is the 6-digit code box the IRD page fills
+        # when an activity is chosen; it is read back to confirm the choice took.
+        plan.fills += [
+            F("Salutation", "autocomplete", d.get("salutation"), "salutation", ids=(m + "NameWithInitialsCode",)),
+            F("Principal activity of business", "autocomplete", d.get("principal_activity"), "principal_activity",
+              ids=(m + "BusinessActivityModel_BusinessActivityDesc", m + "BusinessActivityModel_ActivityCode2")),
         ]
         plan.manual += _people_note(d, "directors" if is_company else "partners",
                                     "director" if is_company else "partner")
