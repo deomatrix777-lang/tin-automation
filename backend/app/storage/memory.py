@@ -1,0 +1,53 @@
+"""In-memory store for tests and local experiments. Same rules as Firestore."""
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from app.conversation.models import Conversation
+from app.domain.status import Actor, RegistrationStatus, check_transition
+from app.storage.base import build_customer_record, build_document_records
+
+
+class InMemoryStore:
+    def __init__(self, clock: Callable[[], datetime] = lambda: datetime.now(UTC)):
+        self.clock = clock
+        self.conversations: dict[str, dict[str, Any]] = {}
+        self.customers: dict[str, dict[str, Any]] = {}
+        self.documents: list[dict[str, Any]] = []
+        self.audit_logs: list[dict[str, Any]] = []
+        self._counters: dict[int, int] = {}
+
+    def get_conversation(self, wa_id: str) -> Conversation | None:
+        data = self.conversations.get(wa_id)
+        return Conversation.model_validate(data) if data else None
+
+    def save_conversation(self, conversation: Conversation) -> None:
+        self.conversations[conversation.wa_id] = conversation.model_dump(mode="json")
+
+    def create_registration(self, conversation: Conversation) -> str:
+        now = self.clock()
+        seq = self._counters.get(now.year, 1)
+        self._counters[now.year] = seq + 1
+        ref = f"TIN-{now.year}-{seq:04d}"
+        self.customers[ref] = build_customer_record(conversation, ref, now)
+        self.documents += build_document_records(conversation, ref, now)
+        self.audit_logs.append({"action": "REGISTRATION_CREATED", "customer_ref": ref, "actor": "system:whatsapp"})
+        return ref
+
+    def get_status(self, customer_ref: str) -> RegistrationStatus | None:
+        record = self.customers.get(customer_ref)
+        return RegistrationStatus(record["registration_status"]) if record else None
+
+    def update_status(self, customer_ref: str, target: RegistrationStatus, actor: Actor, note: str = "") -> None:
+        record = self.customers[customer_ref]
+        current = RegistrationStatus(record["registration_status"])
+        check_transition(current, target, actor, record["payment_confirmed"])
+        record["registration_status"] = target.value
+        if target is RegistrationStatus.PAYMENT_CONFIRMED:
+            record["payment_confirmed"] = True
+            record["payment_confirmed_by"] = actor.id
+        self.audit_logs.append(
+            {"action": "STATUS_CHANGED", "customer_ref": customer_ref, "from": current.value,
+             "to": target.value, "actor": f"{actor.kind}:{actor.id}", "note": note}
+        )

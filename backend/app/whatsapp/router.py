@@ -1,0 +1,71 @@
+import json
+import logging
+from functools import lru_cache
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import PlainTextResponse
+
+from app.config import Settings, get_settings
+from app.conversation.engine import ConversationEngine
+from app.firebase import get_db
+from app.storage.firestore_store import FirestoreStore
+from app.whatsapp.client import WhatsAppSender, make_client
+from app.whatsapp.parser import parse_messages
+from app.whatsapp.signature import is_valid_signature
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/webhooks/whatsapp", tags=["whatsapp"])
+
+
+@lru_cache
+def get_engine() -> ConversationEngine:
+    return ConversationEngine(FirestoreStore(get_db()))
+
+
+def get_sender(settings: Settings = Depends(get_settings)) -> WhatsAppSender:
+    return make_client(settings)
+
+
+@router.get("", response_class=PlainTextResponse)
+def verify_webhook(
+    mode: str = Query("", alias="hub.mode"),
+    token: str = Query("", alias="hub.verify_token"),
+    challenge: str = Query("", alias="hub.challenge"),
+    settings: Settings = Depends(get_settings),
+) -> str:
+    """Meta calls this once when you register the webhook URL."""
+    expected = settings.whatsapp_verify_token.get_secret_value()
+    if mode == "subscribe" and expected and token == expected:
+        return challenge
+    raise HTTPException(status.HTTP_403_FORBIDDEN, "Verification failed")
+
+
+@router.post("")
+async def receive_webhook(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    engine: ConversationEngine = Depends(get_engine),
+    sender: WhatsAppSender = Depends(get_sender),
+) -> dict[str, str]:
+    app_secret = settings.whatsapp_app_secret.get_secret_value()
+    if not app_secret:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "WhatsApp is not configured")
+
+    body = await request.body()
+    if not is_valid_signature(body, request.headers.get("X-Hub-Signature-256"), app_secret):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid signature")
+
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid JSON")
+
+    for message in parse_messages(payload):
+        try:
+            replies = engine.handle(message)
+            for reply in replies:
+                await sender.send_text(message.wa_id, reply)
+        except Exception:
+            # Answer 200 anyway so Meta does not retry forever; the error is logged.
+            log.exception("Failed to handle WhatsApp message %s", message.message_id)
+    return {"status": "ok"}

@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +16,16 @@ class Settings(BaseSettings):
         "https://tin-automation-01.web.app,"
         "https://tin-automation-01.firebaseapp.com"
     )
+
+    # WhatsApp Cloud API (Meta). Leave empty until the Meta app is set up.
+    whatsapp_verify_token: SecretStr = SecretStr("")  # you choose this; Meta echoes it back
+    whatsapp_app_secret: SecretStr = SecretStr("")  # Meta app secret, signs every webhook call
+    whatsapp_access_token: SecretStr = SecretStr("")
+    whatsapp_phone_number_id: str = ""
+    whatsapp_graph_version: str = "v21.0"
+
+    # Claude API, used for document extraction.
+    anthropic_api_key: SecretStr = SecretStr("")
 
     @property
     def cors_origin_list(self) -> list[str]:

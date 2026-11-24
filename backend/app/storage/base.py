@@ -1,0 +1,83 @@
+from datetime import datetime
+from typing import Any, Protocol
+
+from app.conversation.flows import FLOWS, document_steps
+from app.conversation.models import Conversation
+from app.domain.status import Actor, RegistrationStatus
+
+
+class Store(Protocol):
+    def get_conversation(self, wa_id: str) -> Conversation | None: ...
+
+    def save_conversation(self, conversation: Conversation) -> None: ...
+
+    def create_registration(self, conversation: Conversation) -> str:
+        """Create the customer record and document entries. Returns the
+        reference number, e.g. TIN-2026-0001."""
+        ...
+
+    def get_status(self, customer_ref: str) -> RegistrationStatus | None: ...
+
+    def update_status(
+        self, customer_ref: str, target: RegistrationStatus, actor: Actor, note: str = ""
+    ) -> None:
+        """Change status after check_transition approves it, and record who did it."""
+        ...
+
+
+def nest_answers(answers: dict[str, str | int]) -> dict[str, Any]:
+    """{"directors.count": 2, "directors.0.name": "A"} → {"directors": [{"name": "A"}, ...]}"""
+    result: dict[str, Any] = {}
+    for key, value in answers.items():
+        parts = key.split(".")
+        if len(parts) == 1:
+            result[key] = value
+        elif parts[1] == "count":
+            result.setdefault(parts[0], [{} for _ in range(int(value))])
+        else:
+            group, index, field = parts[0], int(parts[1]), parts[2]
+            members = result.setdefault(group, [])
+            while len(members) <= index:
+                members.append({})
+            members[index][field] = value
+    return result
+
+
+def build_customer_record(conversation: Conversation, ref: str, now: datetime) -> dict[str, Any]:
+    assert conversation.registration_type is not None
+    details = nest_answers(conversation.answers)
+    return {
+        "reference": ref,
+        "customer_type": conversation.registration_type.value,
+        "display_name": details.get("full_name")
+        or details.get("company_name")
+        or details.get("partnership_name"),
+        "details": details,
+        "email": details.get("email"),
+        "phone": details.get("phone"),
+        "whatsapp_id": conversation.wa_id,
+        "registration_status": RegistrationStatus.CUSTOMER_RECEIVED.value,
+        "payment_confirmed": False,
+        "drive_folder_id": None,
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def build_document_records(conversation: Conversation, ref: str, now: datetime) -> list[dict[str, Any]]:
+    assert conversation.registration_type is not None
+    flow = FLOWS[conversation.registration_type]
+    labels = {d.key: d.label for d in document_steps(flow, conversation.answers)}
+    return [
+        {
+            "customer_ref": ref,
+            "doc_key": key,
+            "label": labels.get(key, key),
+            "whatsapp_media_id": media.media_id,
+            "mime_type": media.mime_type,
+            "filename": media.filename,
+            "status": "RECEIVED_NOT_DOWNLOADED",
+            "created_at": now,
+        }
+        for key, media in conversation.documents.items()
+    ]
