@@ -100,6 +100,19 @@ class FormPlan:
         return [f for f in self.fills if f.value in (None, "")]
 
 
+# Top-to-bottom order of the fields on the live forms (24 Nov 2026).
+FORM_ORDER = (
+    "Applicant reference No.", "Salutation", "Full name of applicant (English)", "Name of company (English)",
+    "Name of business (English)", "Name with initials (English)", "Company type", "Date of incorporation",
+    "Date of birth", "Country of birth", "Gender", "Date of commencement", "Principal activity of business",
+    "Preferred language", "Preferred mode of communication", "Resident status", "Citizenship",
+    "Dual citizenship", "Dual citizenship country", "Profession", "Profession (other)", "BOI registered",
+    "BOI start date", "BOI end date", "Do you have a parent company?", "Address (English)", "Province",
+    "District", "Divisional secretariat", "Grama niladhari divisions", "Mobile", "Email address",
+    "Civil status", "Name of spouse", "NIC of spouse", "Purpose of registration", "Purpose remarks",
+)
+
+
 def ird_phone(value: str | None) -> str | None:
     """+94771234567 → 0771234567 (the format on IRD's forms)."""
     if value and value.startswith("+94") and len(value) == 12:
@@ -108,12 +121,9 @@ def ird_phone(value: str | None) -> str | None:
 
 
 def ird_date(iso: str | None) -> str | None:
-    """2026-01-31 → 31/01/2026. PROVISIONAL: confirm the date format on the live form;
-    the portal driver reads every date back and reports any difference."""
-    if not iso:
-        return None
-    y, m, d = iso.split("-")
-    return f"{d}/{m}/{y}"
+    """The IRD date pickers use yyyy-MM-dd (seen in the live form's scripts), the
+    same as we store. A date in any other format makes the IRD site fail."""
+    return iso or None
 
 
 def _people_note(d: dict[str, Any], group: str, role: str) -> list[str]:
@@ -270,6 +280,11 @@ def build_plan(customer: dict[str, Any], documents: list[dict[str, Any]]) -> For
             f"Declaration (on the summary page): name {d.get('declarant_name')}, "
             f"designation {d.get('declarant_designation')}, contact {ird_phone(d.get('declarant_phone'))}."
         )
+
+    # Fill in the order the form shows the fields, so the page's own checks
+    # (e.g. "Salutation is required") are not set off by a field that comes later.
+    order = {label: i for i, label in enumerate(FORM_ORDER)}
+    plan.fills.sort(key=lambda f: order.get(f.label, len(order)))
 
     for doc in documents:
         base = doc["doc_key"].split(".")[0]

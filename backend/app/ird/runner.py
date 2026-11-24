@@ -195,23 +195,22 @@ class IrdPreparation:
 
     @classmethod
     async def _fill_steps(cls, portal: Portal, plan: FormPlan, paths: dict[str, Path], report: RunReport) -> None:
-        seen = set(await portal.page_messages())
+        before = set(await portal.page_messages())
         for item in plan.fills:
             report.results.append(await portal.fill(item))
-            await cls._check_page(portal, item.label, seen, report)
+            await cls._check_page(portal, item.label)
         for item in plan.uploads:
             if item.doc_key in paths:
                 report.results.append(await portal.upload(item, paths[item.doc_key]))
-                await cls._check_page(portal, item.label, seen, report)
+                await cls._check_page(portal, item.label)
+        # Messages still on the page once everything is filled, e.g. "The X field is required."
+        # (ones that showed while the form was half-filled and then went away are not kept).
+        for message in sorted(set(await portal.page_messages()) - before):
+            report.results.append(FillResult("Message on the IRD page", None, "error", detail=message))
 
     @staticmethod
-    async def _check_page(portal: Portal, after: str, seen: set[str], report: RunReport) -> None:
-        """Record new messages from the page, and stop if the form is gone
-        (for example the IRD showed an error page)."""
-        for message in set(await portal.page_messages()) - seen:
-            seen.add(message)
-            report.results.append(FillResult(f"Message from the IRD page after {after}", None, "error",
-                                             detail=message))
+    async def _check_page(portal: Portal, after: str) -> None:
+        """Stop if the form is gone, for example the IRD showed an error page."""
         if (instead := await portal.form_present()) is not None:
             raise PortalError(f"The IRD form closed after {after}. The page shows: {instead}")
 

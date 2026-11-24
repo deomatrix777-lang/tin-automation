@@ -196,7 +196,10 @@ SET_DROPDOWN_JS = """
     const hits = items.filter(it => norm(textField ? it[textField] : it) === norm(value));
     if (hits.length !== 1) return {status: 'no_match', detail: items.length + ' options, ' + hits.length + ' exact matches'};
     widget.value(valueField ? hits[0][valueField] : hits[0]);
+    // As a person's choice does: the widget's change event and the input's own
+    // change event (pages hang behaviour on both, e.g. enabling "If others").
     widget.trigger('change');
+    $(el).trigger('change');
     return {status: 'filled', value: textField ? hits[0][textField] : hits[0]};
   }
   if (el.tagName === 'SELECT') {
@@ -233,8 +236,27 @@ async ({target, value}) => {
   w.value(text(hits[0]));
   w.trigger('select', {item: $(items[idx])});
   w.trigger('change');
+  $(el).trigger('change');
   w.close();
   return {status: 'filled', value: text(hits[0])};
+}
+"""
+
+# Sets a Kendo date picker from yyyy-MM-dd and reads the widget's value back.
+SET_DATE_JS = """
+({target, value}) => {
+  const el = document.querySelector('[data-tin-target="' + target + '"]');
+  const w = el && window.jQuery && jQuery(el).data('kendoDatePicker');
+  if (!w) return {status: 'error', detail: 'not a date picker'};
+  const [y, m, d] = value.split('-').map(Number);
+  w.value(new Date(y, m - 1, d));
+  w.trigger('change');
+  jQuery(el).trigger('change');
+  const v = w.value();
+  if (!v) return {status: 'mismatch', detail: 'the date picker did not accept ' + value};
+  const shown = kendo.toString(v, 'yyyy-MM-dd');
+  return shown === value ? {status: 'filled', value: shown}
+                         : {status: 'mismatch', value: shown, detail: 'date picker shows ' + shown};
 }
 """
 
@@ -353,8 +375,10 @@ class PlaywrightPortal:
             return FillResult(item.label, item.section, "not_found", detail=found.get("error", ""))
         try:
             match item.kind:
-                case "text" | "date":
+                case "text":
                     return await self._type(item, self._first(found, text=True), str(item.value))
+                case "date":
+                    return await self._date(item, found, str(item.value))
                 case "dropdown":
                     return await self._dropdown(item, self._first(found, dropdown=True), str(item.value))
                 case "radio":
@@ -480,6 +504,17 @@ class PlaywrightPortal:
         if control.get("elementId"):
             return self.page.locator(f'[id="{control["elementId"]}"]')
         return self.page.locator(f'[data-tin-target="{control["id"]}"]')
+
+    async def _date(self, item: FieldFill, found: list[dict], value: str) -> FillResult:
+        """Kendo date pickers are set through their own API with a real date and
+        read back from the widget, so a wrongly formatted date can never be sent."""
+        picker = next((c for c in found if c["role"] == "datepicker"), None)
+        if picker is None:  # a plain text box: type it like any other value
+            return await self._type(item, self._first(found, text=True), value)
+        result = await self.page.evaluate(SET_DATE_JS, {"target": picker["id"], "value": value})
+        await self._settle()
+        return FillResult(item.label, item.section, result["status"], result.get("value") or value,
+                          result.get("detail", ""))
 
     async def _dropdown(self, item: FieldFill, control: dict | None, value: str) -> FillResult:
         if control is None:

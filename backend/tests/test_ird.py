@@ -50,7 +50,7 @@ def test_plan_for_individual():
     assert plan.registration_type == "INDIVIDUAL LOCAL"
     assert values[("Applicant reference No.", None)] == ("NIC", "851234567V")
     assert values[("Name with initials (English)", None)] == ("Mr", "J. Perera")
-    assert values[("Date of birth", None)] == "02/05/1985"
+    assert values[("Date of birth", None)] == "1985-05-02"
     assert values[("Province", None)] == "WESTERN"
     assert values[("Address (English)", "RESIDENTIAL ADDRESS")] == "12 Galle Road, Colombo 03"
     assert values[("Mobile", None)] == "0771234567"
@@ -92,7 +92,7 @@ def test_plan_for_company_lists_hand_steps():
 
 def test_formats():
     assert ird_phone("+94771234567") == "0771234567"
-    assert ird_date("2026-01-31") == "31/01/2026" and ird_date(None) is None
+    assert ird_date("2026-01-31") == "2026-01-31" and ird_date(None) is None
 
 
 # ---------- runner ----------
@@ -279,5 +279,5 @@ async def test_stops_when_the_ird_page_errors():
 async def test_page_messages_are_reported():
     store, ref = paid_store()
     report = await runner(store, FakePortal(fail_at="message")).prepare(ref)
-    messages = [r for r in report.results if r.label.startswith("Message from the IRD page")]
+    messages = [r for r in report.results if r.label == "Message on the IRD page"]
     assert len(messages) == 1 and messages[0].detail == "Invalid Reference No."

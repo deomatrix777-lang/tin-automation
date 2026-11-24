@@ -258,3 +258,23 @@ Nothing was filled in.
 - Company document sub-types include ARTICALS OF ASSOCIATION (IRD spelling),
   FORM 01, FORM 2A/2C/2D, FORM 40/41/42 and OTHER SUPPORTING DOCUMENTS; there is
   no FORM 20 or FORM 13 option. Partnerships have BUSINESS REGISTRATION.
+
+## Rehearsals on the live form (24 Nov 2026)
+
+`python -m app.ird rehearse --type …` fills the live form with made-up sample
+data and never presses Next, Save or Submit. Final result on all three forms:
+every field filled and the sample file attached, with no IRD messages left on
+the page. NIC boxes are left empty in rehearsals because the IRD checks NIC
+numbers against its records.
+
+What the rehearsals taught us:
+- **Dates must be `yyyy-MM-dd`.** Typing `15/01/1990` made the IRD site fail
+  with "Unknown server encountered". Dates are now set through the date picker
+  and read back.
+- A real choice fires both the widget's change event and the input's own
+  change event; the page needs both (e.g. to unlock "If others, please specify").
+- Fill in the form's order (`FORM_ORDER` in `plan.py`), otherwise the page shows
+  "X is required" for fields filled later.
+- The IRD upper-cases some text boxes; that is not a mismatch.
+- If the page turns into the IRD error page, the run stops at once and reports
+  the IRD's message.
