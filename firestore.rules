@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // All Firestore access goes through the FastAPI backend (Admin SDK),
+    // which checks the admin claim. Browsers and customers get no direct access.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

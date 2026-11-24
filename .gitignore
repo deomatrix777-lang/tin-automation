@@ -1,0 +1,25 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*service-account*.json
+*-key.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Node
+node_modules/
+dist/
+
+# Firebase
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# OS
+.DS_Store
