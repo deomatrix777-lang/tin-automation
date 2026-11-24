@@ -93,3 +93,18 @@ async def test_upload_and_buttons_untouched(portal, tmp_path):
 
     await portal.fill(fill("Purpose of registration", "dropdown", "Tax purpose"))
     assert await p.evaluate("() => [window.saved, window.submitted]") == [None, None]
+
+
+async def test_known_element_ids_come_first(portal):
+    await open_form(portal)
+    by_id = FieldFill("Label that is not on the page", "text", "By Id", "test", ids=("full",))
+    assert (await portal.fill(by_id)).status == "filled"
+    assert await portal.page.input_value("#full") == "By Id"
+
+    radio = FieldFill("Civil status", "radio", "No", "test", ids=("boiY", "boiN"))
+    assert (await portal.fill(radio)).status == "filled"
+    assert await portal.page.is_checked("#boiN")
+
+    # An id that is not on the page falls back to the label.
+    fallback = FieldFill("Gender", "dropdown", "Female", "test", ids=("no-such-id",))
+    assert (await portal.fill(fallback)).status == "filled"

@@ -56,6 +56,12 @@ def answer_person(chat: Chat, *, address_on_nic: str = "yes", lives_there: str =
     chat.say("02/05/1985")
     chat.say("male")
     chat.say("Sri Lanka")
+    chat.say("1")  # resident
+    chat.say("citizen")
+    chat.say("no")  # no dual citizenship
+    chat.say("single")
+    chat.say("14")  # profession: not applicable
+    chat.say("Business")
     chat.say("12 Galle Road, Colombo 03")
     chat.say("colombo")
     chat.say("Thimbirigasyaya")
@@ -72,7 +78,7 @@ def answer_contact(chat: Chat) -> list[str]:
     chat.say("SAME")
     chat.say("1")  # English
     chat.say("email")
-    return chat.say("To pay income tax")
+    return chat.say("1")  # Tax purpose
 
 
 def answer_individual_details(chat: Chat, **kw) -> list[str]:
@@ -89,8 +95,8 @@ def test_individual_registration_end_to_end():
     assert "2. Title: Mr" in summary
     assert "4. NIC number: 851234567V" in summary
     assert "5. Date of birth: 1985-05-02" in summary
-    assert "9. District: Colombo" in summary
-    assert "15. Contact number: +94771234567" in summary
+    assert "15. District: Colombo" in summary
+    assert "21. Contact number: +94771234567" in summary
     assert "Residential address" not in summary  # lives at the permanent address
     assert "authorise you to prepare and submit my TIN application" in summary
     assert chat.conversation.stage is Stage.CONFIRMING
@@ -149,10 +155,10 @@ def test_change_answer_from_summary():
     chat = Chat()
     start_individual(chat)
     answer_individual_details(chat)
-    replies = chat.say("14")
+    replies = chat.say("20")
     assert "change email" in replies[0]
     summary = chat.say("new@example.com")[0]
-    assert "14. Email: new@example.com" in summary
+    assert "20. Email: new@example.com" in summary
 
 
 def test_text_during_documents_is_reprompted():
@@ -215,7 +221,7 @@ def test_company_with_two_directors():
     chat.say("0771234567")
     chat.say("English")
     chat.say("Email")
-    chat.say("To register for income tax")
+    chat.say("Tax purpose")
     chat.say("Nimal Silva")
     chat.say("Director")
     summary = chat.say("0771234567")[0]
@@ -298,7 +304,7 @@ def test_changing_a_choice_drops_answers_that_no_longer_apply():
     start_individual(chat)
     answer_individual_details(chat, lives_there="no")
     assert "residential_address" in chat.conversation.answers
-    chat.say("13")  # "Lives at permanent address"
+    chat.say("19")  # "Lives at permanent address"
     summary = chat.say("yes")[0]
     assert "Residential address" not in summary
     assert "residential_address" not in chat.conversation.answers

@@ -218,3 +218,27 @@ After `prepare`, the dashboard shows what still needs a person. The steps are
 Authorise submission (admin), then Save and Submit on the IRD site (a person),
 then Record submission with the acknowledgement number, then Complete with the
 TIN. The customer gets a WhatsApp message at the last two steps.
+
+## Live form check (24 Nov 2026, INDIVIDUAL LOCAL)
+
+Read with `python -m app.ird inspect` after a staff member passed the CAPTCHA.
+Nothing was filled in.
+
+- The plan now uses the form's **element ids** (stable ASP.NET model names) and
+  falls back to labels only when an id is not on the page.
+- Fields the guide did not show, now asked on WhatsApp: **Resident status**,
+  **Citizenship**, **Dual citizenship** (+ country), **Civil status** (+ spouse
+  name and NIC), **Profession** (IRD list), **Source of income** (staff tick the
+  boxes from the customer's answer).
+- WhatsApp choices now use the IRD lists: contact mode EMAIL / MAIL / SMS;
+  purpose TAX PURPOSE, INCOME TAX CLEARANCE, ... OTHERS (+ remarks); titles
+  MR, MRS, MISS, MS, DR, REV, PROF.
+- Sub document types offered: AW BILL, BILL OF LADING, CERTIFICATION, COM
+  INVOICE, NATIONAL IDENTITY CARD, OTHER SUPPORTING DOCUMENTS. NICs use
+  NATIONAL IDENTITY CARD; other papers use OTHER SUPPORTING DOCUMENTS.
+- District, DS and GN lists load only after the province is chosen, so their
+  spellings are checked during `prepare`; a spelling the IRD does not list is
+  reported, not guessed.
+- The upload row has a "Select Files" **button**, not a visible file box. If
+  the automation finds no file input, it reports it and staff attach the file.
+- Not yet checked: the REGISTERED COMPANY and PARTNERSHIP forms.

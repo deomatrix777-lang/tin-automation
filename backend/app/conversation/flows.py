@@ -83,8 +83,8 @@ class DocumentStep:
 # ...) are kept as the customer wrote them; staff match them to the IRD lists.
 
 FULL_NAME = Field("full_name", "Full name", "What is your full name, exactly as shown on your NIC?", v.validate_person_name)
-TITLE = Field(  # PROVISIONAL: check against the IRD title list
-    "title", "Title", v.numbered("What is your title?", TITLES := ("Mr", "Mrs", "Miss", "Ms", "Dr", "Rev")),
+TITLE = Field(  # a subset of the IRD title list (MR, MRS, MISS, MS, DR, REV, PROF ...)
+    "title", "Title", v.numbered("What is your title?", TITLES := ("Mr", "Mrs", "Miss", "Ms", "Dr", "Rev", "Prof")),
     v.choice(TITLES),
 )
 NAME_WITH_INITIALS = Field(
@@ -124,14 +124,68 @@ LANGUAGE = Field(
     v.numbered("Which language should the IRD use with you?", LANGUAGES := ("English", "Sinhala", "Tamil")),
     v.choice(LANGUAGES),
 )
-CONTACT_MODE = Field(  # PROVISIONAL: check against the IRD list
+# Option texts below match the IRD form's lists (read from the live form on 24 Nov 2026).
+CONTACT_MODE = Field(
     "contact_mode", "Preferred way to be contacted",
-    v.numbered("How should the IRD contact you?", MODES := ("Email", "Post")), v.choice(MODES),
+    v.numbered("How should the IRD contact you? (Mail means letters by post)", MODES := ("Email", "Mail", "SMS")),
+    v.choice(MODES),
+)
+PURPOSES = (
+    "Tax purpose", "Income tax clearance", "Stamp duty payment", "Export registration process",
+    "Clearing the goods from customs", "Freight forwarding and clearing agents", "Government regulations", "Others",
 )
 PURPOSE = Field(
     "purpose", "Purpose of registration",
-    "Why do you need a TIN? (for example: to pay tax, for a bank loan, a tender, or import/export)",
-    v.free_text(3, 300, "Please tell us in a few words why you need the TIN."),
+    v.numbered("What do you need the TIN for? Choose the closest:", PURPOSES), v.choice(PURPOSES),
+)
+PURPOSE_OTHER = Field(
+    "purpose_other", "Other purpose", "Please tell us in a few words why you need the TIN.",
+    v.free_text(3, 300, "Please tell us in a few words why you need the TIN."), when=answered("purpose", "Others"),
+)
+RESIDENT_STATUS = Field(
+    "resident_status", "Resident status",
+    v.numbered("Are you resident in Sri Lanka for tax purposes?", RESIDENCE := ("Resident", "Non-resident")),
+    v.choice(RESIDENCE),
+)
+CITIZENSHIP = Field(
+    "citizenship", "Citizenship",
+    v.numbered("Are you a Sri Lankan citizen?", CITIZEN := ("Citizen", "Non-citizen")), v.choice(CITIZEN),
+)
+DUAL_CITIZENSHIP = Field(
+    "dual_citizenship", "Dual citizenship",
+    v.numbered("Do you have dual citizenship?", v.YES_NO), v.validate_yes_no,
+)
+DUAL_COUNTRY = Field(
+    "dual_country", "Other citizenship", "Which other country are you a citizen of?",
+    v.free_text(2, 60, "Please send the name of the country."), when=answered("dual_citizenship", "Yes"),
+)
+INCOME_SOURCES = Field(
+    "income_sources", "Sources of income",
+    "What are your sources of income? (for example: business, employment, rent, interest)",
+    v.free_text(3, 200, "Please list your sources of income in a few words."),
+)
+PROFESSIONS = (
+    "Accountant", "Architect", "Chef/Cook", "Doctor", "Engineer", "Judge", "Lawyer", "Lecturer", "Pilot",
+    "Scientist", "Software engineer", "Systems analyst", "Others", "Not applicable",
+)
+PROFESSION = Field(
+    "profession", "Profession", v.numbered("What is your profession?", PROFESSIONS), v.choice(PROFESSIONS),
+)
+PROFESSION_OTHER = Field(
+    "profession_other", "Other profession", "What is your profession or job?",
+    v.free_text(2, 80, "Please send your profession in a few words."), when=answered("profession", "Others"),
+)
+CIVIL_STATUS = Field(
+    "civil_status", "Civil status", v.numbered("What is your civil status?", CIVIL := ("Single", "Married")),
+    v.choice(CIVIL),
+)
+SPOUSE_NAME = Field(
+    "spouse_name", "Spouse's name", "What is your spouse's full name?", v.validate_person_name,
+    when=answered("civil_status", "Married"),
+)
+SPOUSE_NIC = Field(
+    "spouse_nic", "Spouse's NIC", "What is your spouse's NIC number?", v.validate_nic,
+    when=answered("civil_status", "Married"),
 )
 
 
@@ -206,9 +260,11 @@ BUSINESS_CERT = Document(
 
 PERSON_ITEMS: tuple[Field, ...] = (
     FULL_NAME, TITLE, NAME_WITH_INITIALS, NIC, DOB, GENDER, COUNTRY_OF_BIRTH,
+    RESIDENT_STATUS, CITIZENSHIP, DUAL_CITIZENSHIP, DUAL_COUNTRY, CIVIL_STATUS, SPOUSE_NAME, SPOUSE_NIC,
+    PROFESSION, PROFESSION_OTHER, INCOME_SOURCES,
     HOME_ADDRESS, *location_fields("your permanent address"), ADDRESS_ON_NIC, RESIDENTIAL_SAME, RESIDENTIAL_ADDRESS,
 )
-CONTACT_ITEMS: tuple[Field, ...] = (EMAIL, PHONE, LANGUAGE, CONTACT_MODE, PURPOSE)
+CONTACT_ITEMS: tuple[Field, ...] = (EMAIL, PHONE, LANGUAGE, CONTACT_MODE, PURPOSE, PURPOSE_OTHER)
 
 
 FLOWS: dict[RegistrationType, Flow] = {

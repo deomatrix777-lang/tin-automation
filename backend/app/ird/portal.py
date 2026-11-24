@@ -111,6 +111,18 @@ FIND_CONTROLS_JS = """
 }
 """
 
+# Same result shape as FIND_CONTROLS_JS, for controls known by element id.
+FIND_BY_IDS_JS = """
+({ids, tag}) => ids.map(id => document.getElementById(id)).filter(Boolean).map((c, i) => {
+  const t = tag + '-' + i;
+  c.setAttribute('data-tin-target', t);
+  return {id: t, tag: c.tagName.toLowerCase(), type: c.type || '', role: c.dataset.role || '',
+          name: c.name || '', radioLabel: c.type === 'radio'
+            ? (document.querySelector('label[for="' + c.id + '"]')?.textContent
+               || c.nextSibling?.textContent || c.parentElement?.textContent || '').trim() : ''};
+})
+"""
+
 # Sets a Kendo dropdown or a plain <select> to the option whose text matches
 # exactly after normalising. Returns what happened, never picks a near match.
 SET_DROPDOWN_JS = """
@@ -212,7 +224,12 @@ class PlaywrightPortal:
         base = FillResult(item.label, item.section, "missing")
         if item.value in (None, "") or (item.kind == "title_text" and not item.value[1]):
             return base
-        found = await self._controls(item.section, item.label)
+        found: list[dict] | dict = []
+        if item.ids:  # known element ids from the live form; the label is the fallback
+            self._n += 1
+            found = await self.page.evaluate(FIND_BY_IDS_JS, {"ids": list(item.ids), "tag": f"t{self._n}"})
+        if not found:
+            found = await self._controls(item.section, item.label)
         if isinstance(found, dict):
             return FillResult(item.label, item.section, "not_found", detail=found.get("error", ""))
         try:

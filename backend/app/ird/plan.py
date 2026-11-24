@@ -28,23 +28,36 @@ IRD_REGISTRATION_TYPE = {
 }
 
 SUPPORTING_DOCUMENT = "SUPPORTING DOCUMENT"
-# Our document → acceptable "Sub Document Type" option texts. Only an exact
+# Our document → "Sub Document Type" options to try, in order. Only an exact
 # (case and punctuation insensitive) match is used; otherwise staff upload it.
-# PROVISIONAL: replace with the real option texts from `inspect`.
+# The individual form offers (24 Nov 2026): AW BILL, BILL OF LADING,
+# CERTIFICATION, COM INVOICE, NATIONAL IDENTITY CARD, OTHER SUPPORTING
+# DOCUMENTS. Company and partnership lists are not checked yet, so their more
+# specific names are tried first.
+OTHER = "OTHER SUPPORTING DOCUMENTS"
 SUB_DOCUMENT_TYPES: dict[str, tuple[str, ...]] = {
-    "nic_front": ("NIC", "NATIONAL IDENTITY CARD"),
-    "nic_back": ("NIC", "NATIONAL IDENTITY CARD"),
-    "partner_nic": ("NIC", "NATIONAL IDENTITY CARD"),
-    "director_nic": ("NIC", "NATIONAL IDENTITY CARD"),
-    "business_registration_certificate": ("BUSINESS REGISTRATION CERTIFICATE", "BR CERTIFICATE"),
-    "certificate_of_incorporation": ("CERTIFICATE OF INCORPORATION",),
-    "form_01": ("FORM 01", "FORM 1"),
-    "form_20": ("FORM 20",),
-    "form_13": ("FORM 13",),
-    "articles_of_association": ("ARTICLES OF ASSOCIATION",),
-    "boi_certificate": ("BOI CERTIFICATE", "BOI REGISTRATION CERTIFICATE"),
-    # proof_of_address: we do not know which kind of proof was sent → staff choose.
+    "nic_front": ("NATIONAL IDENTITY CARD",),
+    "nic_back": ("NATIONAL IDENTITY CARD",),
+    "partner_nic": ("NATIONAL IDENTITY CARD",),
+    "director_nic": ("NATIONAL IDENTITY CARD",),
+    "proof_of_address": (OTHER,),
+    "business_registration_certificate": ("BUSINESS REGISTRATION CERTIFICATE", OTHER),
+    "certificate_of_incorporation": ("CERTIFICATE OF INCORPORATION", OTHER),
+    "form_01": ("FORM 01", OTHER),
+    "form_20": ("FORM 20", OTHER),
+    "form_13": ("FORM 13", OTHER),
+    "articles_of_association": ("ARTICLES OF ASSOCIATION", OTHER),
+    "boi_certificate": ("BOI CERTIFICATE", OTHER),
 }
+
+# Element ids on the INDIVIDUAL LOCAL form (read from the live form, 24 Nov 2026).
+IND = "TaxpayerDetail_IndividualLocalModel_TaxpayerIndividualModel_"
+OFFICIAL = "TaxpayerDetail_IndividualLocalModel_TaxpayerOfficialAddressModel_"
+CITY = "TaxpayerDetail_AdditionalCityAddressModel_"
+REGISTERED = "TaxpayerDetail_TaxpayerRegisteredAddressModel_"
+CONTACT = "TaxpayerDetail_IndividualLocalModel_TaxpayerContactModel_"
+FAMILY = "TaxpayerDetail_IndividualLocalModel_FamilyModel_"
+COMMON = "TaxpayerDetail_IntranetRegistrationCommonModel_"
 
 
 @dataclass(frozen=True)
@@ -54,6 +67,8 @@ class FieldFill:
     value: Any  # str, or (title, text) for title_text; None = missing
     source: str  # where the value comes from, for the report
     section: str | None = None  # heading of the box the label is in, when labels repeat
+    # Element ids on the live form, tried before the label (dropdown first for title_text).
+    ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -110,6 +125,8 @@ def _contact_fills(d: dict[str, Any]) -> list[FieldFill]:
         FieldFill("Mobile", "text", ird_phone(d.get("phone")), "phone", "CONTACT NUMBER"),
         FieldFill("Email address", "text", d.get("email"), "email", "CONTACT NUMBER"),
         FieldFill("Purpose of registration", "dropdown", d.get("purpose"), "purpose"),
+        *([FieldFill("If others, please specify remarks", "text", d.get("purpose_other"), "purpose_other")]
+          if d.get("purpose") == "Others" else []),
     ]
 
 
@@ -127,22 +144,65 @@ def build_plan(customer: dict[str, Any], documents: list[dict[str, Any]]) -> For
 
     if ctype in ("INDIVIDUAL", "SOLE_PROPRIETORSHIP"):
         lives_elsewhere = d.get("residential_same") == "No"
+        F = FieldFill
         plan.fills += [
-            FieldFill("Applicant reference No.", "text", d.get("nic"), "nic"),
-            FieldFill("Full name of applicant (English)", "text", d.get("full_name"), "full_name"),
-            FieldFill("Name with initials (English)", "title_text",
-                      (d.get("title"), d.get("name_with_initials")) if d.get("name_with_initials") else None,
-                      "title + name_with_initials"),
-            FieldFill("Date of birth", "date", ird_date(d.get("dob")), "dob"),
-            FieldFill("Country of birth", "dropdown", d.get("country_of_birth"), "country_of_birth"),
-            FieldFill("Gender", "dropdown", d.get("gender"), "gender"),
-            *_address_fills(d, "PERMANENT ADDRESS", "address"),
-            FieldFill("Address (English)", "text",
-                      d.get("residential_address") if lives_elsewhere else d.get("address"),
-                      "residential_address" if lives_elsewhere else "address (lives there)",
-                      "RESIDENTIAL ADDRESS"),
-            *_contact_fills(d),
+            F("Applicant reference No.", "title_text", ("NIC", d.get("nic")) if d.get("nic") else None, "nic",
+              ids=(IND + "EntityIdCode", IND + "EntityId")),
+            F("Full name of applicant (English)", "text", d.get("full_name"), "full_name", ids=(IND + "FullName",)),
+            F("Name with initials (English)", "title_text",
+              (d.get("title"), d.get("name_with_initials")) if d.get("name_with_initials") else None,
+              "title + name_with_initials", ids=(IND + "NameWithInitialsCode", IND + "NameWithInitials")),
+            F("Date of birth", "date", ird_date(d.get("dob")), "dob", ids=(IND + "BirthDate",)),
+            F("Country of birth", "dropdown", d.get("country_of_birth"), "country_of_birth",
+              ids=(IND + "BirthCountryCode",)),
+            F("Gender", "dropdown", d.get("gender"), "gender", ids=(IND + "GenderCode",)),
+            F("Resident status", "dropdown", d.get("resident_status"), "resident_status",
+              ids=(IND + "ResidentStatus",)),
+            F("Citizenship", "dropdown", d.get("citizenship"), "citizenship", ids=(IND + "Citizenship",)),
+            F("Dual citizenship", "radio", d.get("dual_citizenship"), "dual_citizenship",
+              ids=("DualCitizenship_Y", "DualCitizenship_N")),
+            F("Profession", "dropdown", d.get("profession"), "profession", ids=(IND + "Profession",)),
+            F("Civil status", "radio", d.get("civil_status"), "civil_status",
+              ids=("MarriedIN_SINGLE", "MarriedIN_MARRIED")),
+            F("Address (English)", "text", d.get("address"), "address", "PERMANENT ADDRESS",
+              ids=(OFFICIAL + "StreetName1",)),
+            F("Province", "dropdown", DISTRICT_PROVINCE.get(d.get("district", "")), "province (from district)",
+              ids=(CITY + "ProvinceCode",)),
+            F("District", "dropdown", d.get("district"), "district", ids=(CITY + "DistrictCode",)),
+            F("Divisional secretariat", "dropdown", d.get("ds_division"), "ds_division",
+              ids=(CITY + "DivisionalSecretariatCode",)),
+            F("Grama niladhari divisions", "dropdown", d.get("gn_division"), "gn_division",
+              ids=(CITY + "GramaNiladhariDivisionsCode",)),
+            F("Address (English)", "text",
+              d.get("residential_address") if lives_elsewhere else d.get("address"),
+              "residential_address" if lives_elsewhere else "address (lives there)", "RESIDENTIAL ADDRESS",
+              ids=(REGISTERED + "StreetName1",)),
+            F("Mobile", "text", ird_phone(d.get("phone")), "phone", ids=(CONTACT + "MobileNo",)),
+            F("Email address", "text", d.get("email"), "email", ids=(CONTACT + "Email",)),
+            F("Preferred language", "dropdown", d.get("preferred_language"), "preferred_language",
+              ids=(IND + "PreferredLanguageCode",)),
+            F("Preferred mode of communication", "dropdown", d.get("contact_mode"), "contact_mode",
+              ids=(IND + "PreferredModeCommunicationCode",)),
+            F("Purpose of registration", "dropdown", d.get("purpose"), "purpose",
+              ids=(COMMON + "RegistrationPurposeCode",)),
         ]
+        if d.get("dual_citizenship") == "Yes":
+            plan.fills.append(F("Dual citizenship country", "dropdown", d.get("dual_country"), "dual_country",
+                                ids=(IND + "DualCitizenCountry",)))
+        if d.get("profession") == "Others":
+            plan.fills.append(F("Profession (other)", "text", d.get("profession_other"), "profession_other",
+                                ids=(IND + "ProfessionOther",)))
+        if d.get("civil_status") == "Married":
+            plan.fills += [
+                F("Name of spouse", "text", d.get("spouse_name"), "spouse_name", ids=(FAMILY + "SpouseName",)),
+                F("NIC of spouse", "text", d.get("spouse_nic"), "spouse_nic", ids=(FAMILY + "SpouseNIC",)),
+            ]
+        if d.get("purpose") == "Others":
+            plan.fills.append(F("Purpose remarks", "text", d.get("purpose_other"), "purpose_other",
+                                ids=(COMMON + "OtherRegistrationPurpose",)))
+        plan.manual.append(
+            f"Tick Source of income to match what the customer said: \"{d.get('income_sources') or '-'}\"."
+        )
         if ctype == "SOLE_PROPRIETORSHIP":
             plan.manual.append(
                 "Click Add Business and enter: name {business_name}; registration no. {business_reg_no}; "

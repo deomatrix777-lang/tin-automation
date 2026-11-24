@@ -21,6 +21,8 @@ FULL_INDIVIDUAL = {
     "district": "Colombo", "ds_division": "Thimbirigasyaya", "gn_division": "Kollupitiya",
     "address_matches_nic": "Yes", "residential_same": "Yes", "email": "john@example.com",
     "phone": "+94771234567", "preferred_language": "English", "contact_mode": "Email", "purpose": "Tax purpose",
+    "resident_status": "Resident", "citizenship": "Citizen", "dual_citizenship": "No", "civil_status": "Single",
+    "profession": "Not applicable", "income_sources": "Business",
 }
 
 
@@ -46,14 +48,17 @@ def test_plan_for_individual():
     values = {(f.label, f.section): f.value for f in plan.fills}
 
     assert plan.registration_type == "INDIVIDUAL LOCAL"
-    assert values[("Applicant reference No.", None)] == "851234567V"
+    assert values[("Applicant reference No.", None)] == ("NIC", "851234567V")
     assert values[("Name with initials (English)", None)] == ("Mr", "J. Perera")
     assert values[("Date of birth", None)] == "02/05/1985"
-    assert values[("Province", "PERMANENT ADDRESS")] == "Western"
+    assert values[("Province", None)] == "Western"
     assert values[("Address (English)", "RESIDENTIAL ADDRESS")] == "12 Galle Road, Colombo 03"
-    assert values[("Mobile", "CONTACT NUMBER")] == "0771234567"
+    assert values[("Mobile", None)] == "0771234567"
     assert plan.missing == []
     assert [u.doc_key for u in plan.uploads] == ["nic_front", "nic_back"]
+    assert any('Source of income' in m and '"Business"' in m for m in plan.manual)
+    ids = {f.label: f.ids for f in plan.fills}
+    assert ids["Gender"] == ("TaxpayerDetail_IndividualLocalModel_TaxpayerIndividualModel_GenderCode",)
 
 
 def test_plan_lists_missing_values_and_never_fills_them():
@@ -77,8 +82,8 @@ def test_plan_for_company_lists_hand_steps():
     assert "BOI start date" not in {f.label for f in plan.fills}
     assert any("search by NIC 851234567V" in m for m in plan.manual)
     assert any("designation Director" in m and "0771234567" in m for m in plan.manual)
-    assert any("Upload Proof yourself" in m for m in plan.manual)
-    assert [u.doc_key for u in plan.uploads] == ["form_20"]
+    assert [u.doc_key for u in plan.uploads] == ["form_20", "proof_of_address"]
+    assert plan.uploads[1].sub_types == ("OTHER SUPPORTING DOCUMENTS",)
 
 
 def test_formats():
