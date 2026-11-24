@@ -119,3 +119,12 @@ tr:last-child td { border-bottom: 0; }
 .stat { display: flex; flex-direction: column; gap: 2px; padding: 16px; border: 1px solid var(--border);
   border-radius: 10px; background: var(--surface); color: var(--text); text-decoration: none; }
 .stat-value { font-size: 26px; font-weight: 700; }
+
+pre.code {
+  background: var(--surface-2, #f3f4f6);
+  border-radius: 6px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  font-size: 0.85rem;
+  user-select: all;
+}

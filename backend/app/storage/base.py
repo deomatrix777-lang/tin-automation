@@ -61,6 +61,11 @@ class Store(Protocol):
         """Oldest first."""
         ...
 
+    def set_ird_info(self, customer_ref: str, fields: dict[str, Any]) -> None:
+        """Merge fields into customer["ird"]: the last preparation run, who
+        authorised submission, the IRD acknowledgement number and the TIN."""
+        ...
+
     def submit_correction(self, customer_ref: str, conversation: Conversation, keys: list[str]) -> None:
         """Save what the customer re-sent over WhatsApp: new answers go into the
         customer details, new files replace the document's WhatsApp media id

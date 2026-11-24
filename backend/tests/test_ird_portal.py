@@ -1,0 +1,95 @@
+"""The browser driver against a local copy of the form (tests/fixtures/ird_form.html).
+
+Runs headless with the installed Google Chrome; skipped if Chrome is missing.
+"""
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from app.ird.plan import FieldFill, Upload
+from app.ird.portal import PlaywrightPortal
+
+FORM = Path(__file__).parent / "fixtures" / "ird_form.html"
+
+
+@pytest.fixture
+async def portal():
+    try:
+        p = await PlaywrightPortal.launch(headless=True)
+    except Exception as err:  # Chrome or Playwright not installed
+        pytest.skip(f"Chrome not available: {err}")
+    p.settle_ms = 0
+    yield p
+    await p.close()
+
+
+async def open_form(portal: PlaywrightPortal):
+    result = await portal.open_registration("individual local", url=FORM.as_uri())
+    assert result.status == "filled"
+    # A person types the CAPTCHA and clicks Next; the test does it here.
+    await portal.page.click("#captchaNext")
+    await portal.wait_for_form(timeout_s=5)
+
+
+def fill(label, kind, value, section=None):
+    return FieldFill(label, kind, value, "test", section)
+
+
+async def test_fills_text_dropdowns_sections_and_radio(portal):
+    await open_form(portal)
+    p = portal.page
+
+    assert (await portal.fill(fill("Full name of applicant (English)", "text", "John Perera"))).status == "filled"
+    assert await p.input_value("#full") == "John Perera"
+
+    r = await portal.fill(fill("Name with initials (English)", "title_text", ("Mr", "J. Perera")))
+    assert r.status == "filled"
+    assert await p.input_value("#initials") == "J. Perera"
+    assert await p.eval_on_selector("#title", "e => e.value") == "MR."
+
+    assert (await portal.fill(fill("Gender", "dropdown", "Male"))).status == "filled"
+    assert await p.eval_on_selector("#gender", "e => e.value") == "MALE"
+
+    # Same label in two boxes: the section decides which one.
+    await portal.fill(fill("Address (English)", "text", "12 Galle Road, Colombo 03", "PERMANENT ADDRESS"))
+    assert await p.input_value("#perm") == "12 Galle Road, Colombo 03"
+    assert await p.input_value("#res") == ""
+
+    assert (await portal.fill(fill("BOI registered", "radio", "No"))).status == "filled"
+    assert await p.is_checked("#boiN") and not await p.is_checked("#boiY")
+
+
+async def test_never_guesses_or_hides_problems(portal):
+    await open_form(portal)
+    p = portal.page
+
+    no_match = await portal.fill(fill("Country of birth", "dropdown", "Sri Lnka"))  # typo: no exact option
+    assert no_match.status == "no_match"
+    assert await p.eval_on_selector("#country", "e => e.value") == ""
+
+    ambiguous = await portal.fill(fill("Address (English)", "text", "x" * 12))
+    assert ambiguous.status == "not_found" and "add a section" in ambiguous.detail
+
+    cut = await portal.fill(fill("Address (English)", "text", "45 Temple Road, Kandy", "RESIDENTIAL ADDRESS"))
+    assert cut.status == "mismatch"  # the box only takes 12 characters
+
+    assert (await portal.fill(fill("Date of birth", "date", None))).status == "missing"
+    assert (await portal.fill(fill("Website URL", "text", "x"))).status == "not_found"
+
+
+async def test_upload_and_buttons_untouched(portal, tmp_path):
+    await open_form(portal)
+    p = portal.page
+    nic = tmp_path / "nic.jpg"
+    nic.write_bytes(b"fake")
+
+    # "Document Type" is also a table header; the one with a dropdown is used.
+    r = await portal.upload(Upload("nic_front", "NIC (front)", ("NATIONAL IDENTITY CARD", "NIC")), nic)
+    assert r.status == "filled", r.detail
+    assert await p.eval_on_selector("#subtype", "e => e.value") == "NIC"
+    assert await p.eval_on_selector("#files", "e => e.files[0].name") == "nic.jpg"
+
+    await portal.fill(fill("Purpose of registration", "dropdown", "Tax purpose"))
+    assert await p.evaluate("() => [window.saved, window.submitted]") == [None, None]

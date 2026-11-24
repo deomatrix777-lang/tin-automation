@@ -72,3 +72,16 @@ class GoogleDriveClient:
             return created["id"]
         except Exception as err:
             raise DriveError(f"Drive upload '{name}': {err}") from err
+
+    def download(self, file_id: str) -> bytes:
+        from googleapiclient.http import MediaIoBaseDownload
+
+        try:
+            buffer = BytesIO()
+            downloader = MediaIoBaseDownload(buffer, self._files.get_media(fileId=file_id))
+            done = False
+            while not done:
+                _, done = downloader.next_chunk()
+            return buffer.getvalue()
+        except Exception as err:
+            raise DriveError(f"Drive download {file_id}: {err}") from err

@@ -212,8 +212,8 @@ async def confirm_payment(
     """Manual payment confirmation: the only way a registration reaches PAYMENT_CONFIRMED.
 
     The admin checks the payment outside this system first. The admin's id,
-    the time and the slip reference are recorded. This is what will start
-    Automation 2 (IRD preparation) once it is built.
+    the time and the slip reference are recorded. Staff then run Automation 2
+    (`python -m app.ird prepare <reference>`) to fill in the IRD form.
     """
     customer = _customer_or_404(store, customer_ref)
     if customer["registration_status"] != RegistrationStatus.WAITING_FOR_PAYMENT_CONFIRMATION.value:
@@ -236,7 +236,6 @@ async def confirm_payment(
     store.add_admin_notification(
         customer_ref, "READY_FOR_IRD", f"{customer_ref}: payment confirmed. Ready for IRD preparation."
     )
-    # Automation 2 (Playwright IRD workflow) is not built yet; it will start from here.
     try:
         await sender.send_text(
             customer["whatsapp_id"],
@@ -247,3 +246,99 @@ async def confirm_payment(
         log.exception("Could not send payment confirmation for %s", customer_ref)
     return {"customer_ref": customer_ref, "registration_status": RegistrationStatus.PAYMENT_CONFIRMED.value,
             "confirmed_by": admin.uid}
+
+
+# ---------- IRD submission (after Automation 2 has filled the form) ----------
+
+
+class AuthoriseBody(BaseModel):
+    note: str = Field(min_length=3, max_length=500)
+
+
+class AcknowledgementBody(BaseModel):
+    acknowledgement_number: str = Field(min_length=3, max_length=60)
+
+
+class TinBody(BaseModel):
+    tin: str = Field(pattern=r"^\s*\d{9}\s*$")  # Sri Lankan TINs are 9 digits
+
+
+def _move(store: Store, ref: str, expected: RegistrationStatus, target: RegistrationStatus,
+          admin: AdminUser, note: str) -> dict[str, Any]:
+    customer = _customer_or_404(store, ref)
+    if customer["registration_status"] != expected.value:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"This registration is not {expected.value}")
+    try:
+        store.update_status(ref, target, _actor(admin), note=note)
+    except TransitionError as err:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(err))
+    return customer
+
+
+async def _tell_customer(sender: WhatsAppSender, customer: dict[str, Any], text: str) -> None:
+    try:
+        await sender.send_text(customer["whatsapp_id"], text)
+    except Exception:
+        log.exception("Could not message the customer for %s", customer.get("reference"))
+
+
+@router.post("/registrations/{customer_ref}/authorize-submission")
+def authorize_submission(
+    customer_ref: str,
+    body: AuthoriseBody,
+    background_tasks: BackgroundTasks,
+    admin: AdminUser = Depends(require_admin),
+    store: Store = Depends(get_store),
+    sheet_log: RegistrationSheetLog | None = Depends(get_sheet_log),
+) -> dict[str, Any]:
+    """An admin has checked the filled-in IRD form and allows it to be submitted.
+    The submit button on the IRD site is still pressed by a person."""
+    _move(store, customer_ref, RegistrationStatus.WAITING_FOR_HUMAN_REVIEW,
+          RegistrationStatus.SUBMISSION_AUTHORIZED, admin, body.note.strip())
+    store.set_ird_info(customer_ref, {"authorized_by": admin.uid, "authorized_at": datetime.now(UTC),
+                                      "authorization_note": body.note.strip()})
+    background_tasks.add_task(sync_sheet_in_background, sheet_log, customer_ref)
+    return {"customer_ref": customer_ref, "registration_status": RegistrationStatus.SUBMISSION_AUTHORIZED.value}
+
+
+@router.post("/registrations/{customer_ref}/mark-submitted")
+async def mark_submitted(
+    customer_ref: str,
+    body: AcknowledgementBody,
+    background_tasks: BackgroundTasks,
+    admin: AdminUser = Depends(require_admin),
+    store: Store = Depends(get_store),
+    sender: WhatsAppSender = Depends(get_admin_sender),
+    sheet_log: RegistrationSheetLog | None = Depends(get_sheet_log),
+) -> dict[str, Any]:
+    """Staff pressed Submit on the IRD site and record the acknowledgement number."""
+    ack = body.acknowledgement_number.strip()
+    customer = _move(store, customer_ref, RegistrationStatus.SUBMISSION_AUTHORIZED,
+                     RegistrationStatus.SUBMITTED, admin, f"IRD acknowledgement {ack}")
+    store.set_ird_info(customer_ref, {"acknowledgement_number": ack, "submitted_by": admin.uid,
+                                      "submitted_at": datetime.now(UTC)})
+    background_tasks.add_task(sync_sheet_in_background, sheet_log, customer_ref)
+    await _tell_customer(sender, customer, f"Your TIN application {customer_ref} has been submitted to the "
+                                           f"Inland Revenue Department. IRD acknowledgement number: {ack}.")
+    return {"customer_ref": customer_ref, "registration_status": RegistrationStatus.SUBMITTED.value}
+
+
+@router.post("/registrations/{customer_ref}/complete")
+async def complete_registration(
+    customer_ref: str,
+    body: TinBody,
+    background_tasks: BackgroundTasks,
+    admin: AdminUser = Depends(require_admin),
+    store: Store = Depends(get_store),
+    sender: WhatsAppSender = Depends(get_admin_sender),
+    sheet_log: RegistrationSheetLog | None = Depends(get_sheet_log),
+) -> dict[str, Any]:
+    """The IRD issued the TIN. Staff type it from the IRD's notice."""
+    tin = body.tin.strip()
+    customer = _move(store, customer_ref, RegistrationStatus.SUBMITTED, RegistrationStatus.COMPLETED,
+                     admin, "TIN issued")
+    store.set_ird_info(customer_ref, {"tin": tin, "completed_by": admin.uid, "completed_at": datetime.now(UTC)})
+    background_tasks.add_task(sync_sheet_in_background, sheet_log, customer_ref)
+    await _tell_customer(sender, customer, f"Your TIN registration {customer_ref} is complete. "
+                                           f"Your Taxpayer Identification Number (TIN) is {tin}.")
+    return {"customer_ref": customer_ref, "registration_status": RegistrationStatus.COMPLETED.value}

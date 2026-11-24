@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Shell } from "../components/Shell";
 import { OutcomeBadge, StatusBadge } from "../components/StatusBadge";
-import { apiFetch, STATUS_LABELS, TYPE_LABELS, type RegistrationDetail, type RegistrationStatus } from "../lib/api";
+import { apiFetch, STATUS_LABELS, TYPE_LABELS, type IrdInfo, type RegistrationDetail, type RegistrationStatus } from "../lib/api";
 
 const FIELD_LABELS: Record<string, string> = {
   full_name: "Full name",
@@ -133,6 +133,15 @@ export function RegistrationDetailPage() {
 
       <section className="card">
         <h2>Next step</h2>
+        {IRD_STATUSES.includes(status) && (status !== "FAILED" || data.customer.payment_confirmed) ? (
+          <IrdStep
+            status={status}
+            reference={data.customer.reference}
+            ird={data.customer.ird ?? null}
+            busy={busy}
+            act={(path, body, done) => void act(path, body, done)}
+          />
+        ) : (
         <NextStep
           status={status}
           aiOutcome={ai.outcome}
@@ -143,6 +152,7 @@ export function RegistrationDetailPage() {
           onOrganize={() => void act("organize", {}, "Filed in Google Drive. Waiting for payment.")}
           onConfirmPayment={(body) => void act("confirm-payment", body, "Payment confirmed.")}
         />
+        )}
       </section>
 
       <div className="grid-2">
@@ -357,8 +367,160 @@ function NextStep({ status, aiOutcome, cleared, busy, onValidate, onApprove, onO
     );
   }
 
-  if (status === "PAYMENT_CONFIRMED") {
-    return <p className="muted">Payment confirmed. IRD preparation (Automation 2) is the next step and is not built yet.</p>;
-  }
   return <p className="muted">No action needed right now.</p>;
+}
+
+const IRD_STATUSES: RegistrationStatus[] = [
+  "PAYMENT_CONFIRMED",
+  "IRD_AUTOMATION_RUNNING",
+  "WAITING_FOR_HUMAN_REVIEW",
+  "SUBMISSION_AUTHORIZED",
+  "SUBMITTED",
+  "COMPLETED",
+  "FAILED",
+];
+
+const STATUS_WORDS: Record<string, string> = {
+  missing: "No answer from the customer",
+  not_found: "Field not found on the form",
+  no_match: "No exact option in the IRD list",
+  mismatch: "Form shows a different value",
+  error: "Error",
+};
+
+type IrdStepProps = {
+  status: RegistrationStatus;
+  reference: string;
+  ird: IrdInfo | null;
+  busy: boolean;
+  act: (path: string, body: unknown, done: string) => void;
+};
+
+function IrdStep({ status, reference, ird, busy, act }: IrdStepProps) {
+  const [text, setText] = useState("");
+  const command = `.venv/bin/python -m app.ird prepare ${reference}`;
+  const run = ird?.last_run;
+
+  const howToRun = (
+    <>
+      <p className="muted">
+        On a staff computer, in the <code>backend</code> folder, run the command below. Chrome opens the IRD form; you type the
+        CAPTCHA and click Next, then the form is filled in for you. Nothing is submitted.
+      </p>
+      <pre className="code">{command}</pre>
+    </>
+  );
+
+  const runReport = run && (
+    <div className="stack">
+      <p className="muted">
+        Last preparation: {run.outcome} at {new Date(run.finished_at || run.started_at).toLocaleString()} by {run.run_by}.
+        Filled {run.counts.filled ?? 0} field(s).
+      </p>
+      {run.error && <p className="alert error">{run.error}</p>}
+      {run.results.some((r) => r.status !== "filled") && (
+        <>
+          <h3>Fill or check on the IRD form</h3>
+          <ul className="plain-list">
+            {run.results
+              .filter((r) => r.status !== "filled")
+              .map((r, i) => (
+                <li key={i}>
+                  <strong>{r.label}</strong>
+                  {r.section ? ` (${r.section})` : ""}: {STATUS_WORDS[r.status] ?? r.status}
+                  {r.value ? ` — "${r.value}"` : ""} {r.detail && <span className="muted">{r.detail}</span>}
+                </li>
+              ))}
+          </ul>
+        </>
+      )}
+      {run.manual.length > 0 && (
+        <>
+          <h3>Do by hand on the IRD form</h3>
+          <ul className="plain-list">
+            {run.manual.map((m, i) => (
+              <li key={i}>{m}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+
+  switch (status) {
+    case "PAYMENT_CONFIRMED":
+      return <div className="stack">{howToRun}</div>;
+    case "IRD_AUTOMATION_RUNNING":
+      return <p className="muted">The IRD form is being prepared on a staff computer.</p>;
+    case "FAILED":
+      return (
+        <div className="stack">
+          {runReport}
+          <p className="muted">Nothing was submitted. Fix the problem and prepare the form again:</p>
+          <pre className="code">{command}</pre>
+        </div>
+      );
+    case "WAITING_FOR_HUMAN_REVIEW":
+      return (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!window.confirm("Authorise submission? Only do this after checking every screen of the IRD form.")) return;
+            act("authorize-submission", { note: text.trim() }, "Submission authorised. Press Save and Submit on the IRD site.");
+          }}
+        >
+          {runReport}
+          <p className="muted">
+            Check every screen in the open browser against the customer's details and documents. Then authorise here, and
+            press Save and Submit on the IRD site yourself. If the browser was closed, prepare it again:
+          </p>
+          <pre className="code">{command}</pre>
+          <label htmlFor="authnote">What did you check?</label>
+          <textarea id="authnote" rows={3} value={text} onChange={(e) => setText(e.target.value)} required minLength={3} />
+          <button className="btn" type="submit" disabled={busy || text.trim().length < 3}>
+            Authorise submission
+          </button>
+        </form>
+      );
+    case "SUBMISSION_AUTHORIZED":
+      return (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            act("mark-submitted", { acknowledgement_number: text.trim() }, "Recorded as submitted. The customer was told.");
+          }}
+        >
+          <p className="muted">After you press Submit on the IRD site, enter the acknowledgement number it shows.</p>
+          <label htmlFor="ack">IRD acknowledgement number</label>
+          <input id="ack" value={text} onChange={(e) => setText(e.target.value)} required minLength={3} />
+          <button className="btn" type="submit" disabled={busy || text.trim().length < 3}>
+            Record submission
+          </button>
+        </form>
+      );
+    case "SUBMITTED":
+      return (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!window.confirm(`Send TIN ${text.trim()} to the customer and complete this registration?`)) return;
+            act("complete", { tin: text.trim() }, "Completed. The customer was sent their TIN.");
+          }}
+        >
+          <p className="muted">
+            Submitted to the IRD (acknowledgement {ird?.acknowledgement_number}). When the IRD issues the TIN, enter it here.
+          </p>
+          <label htmlFor="tin">TIN (9 digits)</label>
+          <input id="tin" value={text} onChange={(e) => setText(e.target.value)} required pattern="\d{9}" inputMode="numeric" />
+          <button className="btn" type="submit" disabled={busy || !/^\d{9}$/.test(text.trim())}>
+            Complete registration
+          </button>
+        </form>
+      );
+    default:
+      return <p className="muted">Completed. TIN: {ird?.tin ?? "-"}.</p>;
+  }
 }

@@ -131,3 +131,7 @@ class InMemoryStore:
                 doc.update(replaced_document_fields(media), previous_media_ids=previous)
         self.audit_logs.append({"action": "CUSTOMER_CORRECTION_RECEIVED", "customer_ref": customer_ref,
                                 "actor": "system:whatsapp", "keys": list(keys)})
+
+    def set_ird_info(self, customer_ref: str, fields: dict[str, Any]) -> None:
+        self.customers[customer_ref].setdefault("ird", {}).update(fields)
+        self.audit_logs.append({"action": "IRD_INFO_UPDATED", "customer_ref": customer_ref, "keys": sorted(fields)})

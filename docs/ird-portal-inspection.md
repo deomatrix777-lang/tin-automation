@@ -192,3 +192,29 @@ asked for yet.
    live form.
 6. **People:** decide who at your company solves the CAPTCHA and does the
    final review and submit.
+
+## Automation 2 as built (`backend/app/ird/`)
+
+| File | Does |
+| --- | --- |
+| `plan.py` | Turns a registration into the list of IRD fields to fill, documents to attach and steps for staff. No browser. |
+| `portal.py` | Drives the form in a visible Chrome window. Types, sets dropdowns (exact match only), ticks Yes/No and attaches files. Never presses a button or link, never touches the CAPTCHA. |
+| `runner.py` | Checks payment and the customer's declaration, moves the status, runs the portal, saves the report and a screenshot to Firestore and Drive `06_IRD_PREPARATION`. |
+| `__main__.py` | The staff command. |
+
+Run from `backend/` on a staff computer with Google Chrome:
+
+```bash
+.venv/bin/python -m app.ird inspect --type "INDIVIDUAL LOCAL" --out ird_form_individual.json
+.venv/bin/python -m app.ird prepare TIN-2026-0001
+```
+
+`inspect` is read-only: after you pass the CAPTCHA it saves every label,
+input and dropdown option, so the label texts in `plan.py` and the provisional
+lists (title, contact mode, document sub-types) can be checked against the
+live form. Do this once per registration type before the first real run.
+
+After `prepare`, the dashboard shows what still needs a person. The steps are
+Authorise submission (admin), then Save and Submit on the IRD site (a person),
+then Record submission with the acknowledgement number, then Complete with the
+TIN. The customer gets a WhatsApp message at the last two steps.

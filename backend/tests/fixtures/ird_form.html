@@ -1,0 +1,40 @@
+<!doctype html>
+<html><body>
+<!-- A small stand-in for the IRD form: same label texts, plain HTML widgets. -->
+<form id="header">
+  <label for="EntityCode">* Registration type</label>
+  <select id="EntityCode"><option value="">select</option><option value="1">INDIVIDUAL LOCAL</option>
+    <option value="3">REGISTERED COMPANY</option></select>
+  <img alt="captcha"><input id="CaptchaInputText"> <button type="button" id="captchaNext"
+    onclick="document.getElementById('details').style.display='block'">Next</button>
+</form>
+<div id="details" style="display:none">
+  <table>
+    <tr><td><label><span>*</span> Full name of applicant (English)</label></td><td><input id="full"></td></tr>
+    <tr><td><label>* Name with initials (English)</label></td>
+        <td><select id="title"><option></option><option>MR.</option><option>MRS.</option></select><input id="initials"></td></tr>
+    <tr><td><label>* Date of birth</label></td><td><input id="dob" maxlength="10"></td></tr>
+    <tr><td><label>* Gender</label></td><td><select id="gender"><option></option><option>MALE</option><option>FEMALE</option></select></td></tr>
+    <tr><td><label>* Country of birth</label></td><td><select id="country"><option></option><option>SRI LANKA</option><option>INDIA</option></select></td></tr>
+  </table>
+  <fieldset><legend>PERMANENT ADDRESS</legend>
+    <table><tr><td><label>* Address (English)</label></td><td><input id="perm"></td></tr>
+    <tr><td><label>* District</label></td><td><select id="district"><option></option><option>COLOMBO</option><option>KANDY</option></select></td></tr></table>
+  </fieldset>
+  <fieldset><legend>RESIDENTIAL ADDRESS</legend>
+    <table><tr><td><label>* Address (English)</label></td><td><input id="res" maxlength="12"></td></tr></table>
+  </fieldset>
+  <table><tr><td><label>* BOI registered</label></td>
+    <td><input type="radio" name="boi" id="boiY"><label for="boiY">Yes</label>
+        <input type="radio" name="boi" id="boiN"><label for="boiN">No</label></td></tr></table>
+  <table class="grid"><tr><th>Document Type</th><th>Sub Document Type</th></tr></table>
+  <table>
+    <tr><td><label>Document Type</label></td><td><select id="doctype"><option></option><option>SUPPORTING DOCUMENT</option></select></td></tr>
+    <tr><td><label>Sub Document Type</label></td><td><select id="subtype"><option></option><option>NIC</option><option>AW BILL</option></select></td></tr>
+  </table>
+  <div id="uploaddiv"><input type="file" id="files"></div>
+  <table><tr><td><label>* Purpose of registration</label></td><td><select id="purpose"><option></option><option>TAX PURPOSE</option></select></td></tr></table>
+  <button type="button" id="saveBtn" onclick="window.saved = true">Save</button>
+  <button type="button" id="submitBtn" onclick="window.submitted = true">Submit</button>
+</div>
+</body></html>

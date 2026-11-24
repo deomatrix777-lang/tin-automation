@@ -224,3 +224,15 @@ class FirestoreStore:
             "actor": "system:whatsapp", "keys": list(keys), "created_at": firestore.SERVER_TIMESTAMP,
         })
         batch.commit()
+
+    def set_ird_info(self, customer_ref: str, fields: dict[str, Any]) -> None:
+        db = self.db
+        batch = db.batch()
+        batch.update(db.collection("customers").document(customer_ref), {
+            **{f"ird.{k}": v for k, v in fields.items()}, "updated_at": firestore.SERVER_TIMESTAMP,
+        })
+        batch.set(db.collection("audit_logs").document(), {
+            "action": "IRD_INFO_UPDATED", "customer_ref": customer_ref, "keys": sorted(fields),
+            "created_at": firestore.SERVER_TIMESTAMP,
+        })
+        batch.commit()

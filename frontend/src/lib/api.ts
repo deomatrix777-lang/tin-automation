@@ -137,6 +137,7 @@ export type RegistrationDetail = {
     details: Record<string, unknown>;
     ai_validation?: { outcome?: string; approved_by?: string; approval_note?: string } | null;
     drive?: { folder_url?: string } | null;
+    ird?: IrdInfo | null;
   };
   documents: {
     id: string;
@@ -156,4 +157,23 @@ export type AdminNotification = {
   kind: string;
   message: string;
   created_at: string;
+};
+
+export type IrdFillResult = { label: string; section: string | null; status: string; value: string | null; detail: string };
+
+export type IrdInfo = {
+  last_run?: {
+    outcome: string;
+    started_at: string;
+    finished_at: string;
+    run_by: string;
+    error: string;
+    results: IrdFillResult[];
+    manual: string[];
+    counts: Record<string, number>;
+  };
+  screenshot_file_id?: string;
+  authorized_by?: string;
+  acknowledgement_number?: string;
+  tin?: string;
 };
