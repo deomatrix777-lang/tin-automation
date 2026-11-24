@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from app.conversation.flows import FLOWS, document_steps
-from app.conversation.models import Conversation
+from app.conversation.models import Conversation, MediaRef
 from app.domain.status import Actor, RegistrationStatus
 
 
@@ -59,6 +59,33 @@ class Store(Protocol):
     def get_status_history(self, customer_ref: str) -> list[dict[str, Any]]:
         """Oldest first."""
         ...
+
+    def submit_correction(self, customer_ref: str, conversation: Conversation, keys: list[str]) -> None:
+        """Save what the customer re-sent over WhatsApp: new answers go into the
+        customer details, new files replace the document's WhatsApp media id
+        (the old id is kept), and correction_rounds goes up by one."""
+        ...
+
+
+def corrected_customer_fields(conversation: Conversation) -> dict[str, Any]:
+    """Customer record fields that come from the answers, rebuilt after a correction."""
+    details = nest_answers(conversation.answers)
+    return {
+        "details": details,
+        "display_name": details.get("full_name") or details.get("company_name") or details.get("partnership_name"),
+        "email": details.get("email"),
+        "phone": details.get("phone"),
+    }
+
+
+def replaced_document_fields(media: MediaRef) -> dict[str, Any]:
+    return {
+        "whatsapp_media_id": media.media_id,
+        "mime_type": media.mime_type,
+        "filename": media.filename,
+        "status": "RECEIVED_NOT_DOWNLOADED",
+        "drive_file_id": None,  # the new file must be filed again
+    }
 
 
 def nest_answers(answers: dict[str, str | int]) -> dict[str, Any]:

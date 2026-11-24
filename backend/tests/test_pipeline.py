@@ -43,6 +43,7 @@ async def test_mismatch_moves_to_needs_correction_and_tells_customer():
     assert store.get_status(ref) is RegistrationStatus.NEEDS_CORRECTION
     [(to, body)] = sender.sent
     assert to == WA_ID
+    # No chat is saved for this customer, so an admin is asked to help.
     assert ref in body and "NIC number" in body and "Our team will contact you" in body
     assert store.audit_logs[-1]["to"] == "NEEDS_CORRECTION"
 

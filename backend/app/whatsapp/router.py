@@ -73,19 +73,17 @@ async def receive_webhook(
             result = engine.handle_message(message)
             for reply in result.replies:
                 await sender.send_text(message.wa_id, reply)
-            if result.created_ref:
+            # A new registration, or a customer who finished re-sending corrections.
+            ref = result.created_ref or result.corrected_ref
+            if ref:
                 # Background tasks run in order: the row appears before validation starts.
-                background_tasks.add_task(sync_sheet_in_background, sheet_log, result.created_ref)
+                background_tasks.add_task(sync_sheet_in_background, sheet_log, ref)
                 if pipeline is not None:
                     # Runs after the 200 response, so Meta is not kept waiting.
                     # TODO: move to Celery once Redis is set up.
-                    background_tasks.add_task(
-                        run_validation_in_background, pipeline, result.created_ref, organizer, sheet_log
-                    )
+                    background_tasks.add_task(run_validation_in_background, pipeline, ref, organizer, sheet_log)
                 else:
-                    log.warning(
-                        "AI validation not configured; %s waits in CUSTOMER_RECEIVED", result.created_ref
-                    )
+                    log.warning("AI validation not configured; %s waits for an admin to run it", ref)
         except Exception:
             # Answer 200 anyway so Meta does not retry forever; the error is logged.
             log.exception("Failed to handle WhatsApp message %s", message.message_id)

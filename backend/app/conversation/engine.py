@@ -1,5 +1,8 @@
 """WhatsApp conversation flow: choose type → answer questions → confirm → send documents.
 
+After the AI check, the chat can be put into CORRECTING: the customer re-sends
+only the documents or values that were flagged, then validation runs again.
+
 The engine is pure business logic. It takes one incoming message, updates the
 stored conversation, and returns the reply texts. Sending the replies is the
 webhook's job, which keeps this easy to test.
@@ -57,6 +60,8 @@ class HandleResult:
     replies: list[str]
     # Set when this message completed a registration, so the caller can start validation.
     created_ref: str | None = None
+    # Set when this message finished a round of corrections; validation should run again.
+    corrected_ref: str | None = None
 
 
 class ConversationEngine:
@@ -78,18 +83,16 @@ class ConversationEngine:
 
         stage_before = conversation.stage
         replies = self._dispatch(conversation, msg, is_new)
-        created = (
-            conversation.customer_ref
-            if stage_before is not Stage.SUBMITTED and conversation.stage is Stage.SUBMITTED
-            else None
-        )
+        finished = conversation.stage is Stage.SUBMITTED and stage_before is not Stage.SUBMITTED
+        created = conversation.customer_ref if finished and stage_before is not Stage.CORRECTING else None
+        corrected = conversation.customer_ref if finished and stage_before is Stage.CORRECTING else None
 
         conversation.processed_message_ids = (
             conversation.processed_message_ids + [msg.message_id]
         )[-MAX_REMEMBERED_MESSAGE_IDS:]
         conversation.updated_at = self.clock()
         self.store.save_conversation(conversation)
-        return HandleResult(replies, created)
+        return HandleResult(replies, created, corrected)
 
     # ---------- routing ----------
 
@@ -102,6 +105,8 @@ class ConversationEngine:
         if command == "help":
             return [HELP]
         if command == "status":
+            if c.stage is Stage.CORRECTING and c.corrections:
+                return [self._status_text(c), c.corrections[0].prompt]
             return [self._status_text(c)]
         if is_new:
             return [WELCOME]
@@ -115,6 +120,8 @@ class ConversationEngine:
                 return self._confirm(c, command)
             case Stage.DOCUMENTS:
                 return self._receive_document(c, msg)
+            case Stage.CORRECTING:
+                return self._correct(c, msg)
             case Stage.SUBMITTED:
                 return [
                     f"Your registration {c.customer_ref} is in progress. "
@@ -205,7 +212,66 @@ class ConversationEngine:
             "Send STATUS at any time to check progress."
         ]
 
+    def _correct(self, c: Conversation, msg: IncomingMessage) -> list[str]:
+        if not c.corrections:  # defensive: nothing left to ask
+            c.stage = Stage.SUBMITTED
+            return [f"Your registration {c.customer_ref} is in progress. Send STATUS to check it."]
+        item = c.corrections[0]
+
+        if item.kind == "document":
+            if msg.kind != "media" or msg.media is None:
+                return ["Please send the document as a photo or a PDF file.", item.prompt]
+            if msg.media.mime_type not in ALLOWED_MIME_TYPES:
+                return ["That file type is not supported. Please send a JPG or PNG photo, or a PDF.", item.prompt]
+            c.documents[item.key] = msg.media
+        else:
+            if msg.kind != "text" or not msg.text:
+                return ["Please type your answer.", item.prompt]
+            flow = FLOWS[c.registration_type]  # type: ignore[index]
+            step = next((s for s in field_steps(flow, c.answers) if s.key == item.key), None)
+            if step is not None:  # None only if the question no longer exists: nothing to change
+                try:
+                    value = self._validate(step, msg.text, c)
+                except ValidationError as err:
+                    return [str(err), item.prompt]
+                if problem := self._nic_dob_conflict(c, item.key, value):
+                    return [problem, item.prompt]
+                c.answers[item.key] = value
+
+        c.corrected_keys = [*c.corrected_keys, item.key]
+        c.corrections = c.corrections[1:]
+        if c.corrections:
+            return [f"Received: {item.label}.", c.corrections[0].prompt]
+
+        assert c.customer_ref is not None
+        self.store.submit_correction(c.customer_ref, c, c.corrected_keys)
+        self.store.add_admin_notification(
+            c.customer_ref, "CORRECTION_RECEIVED", f"{c.customer_ref} sent corrections on WhatsApp."
+        )
+        c.corrected_keys = []
+        c.stage = Stage.SUBMITTED
+        return [
+            f"Thank you! We have received your corrections for {c.customer_ref}. "
+            "We will check your documents again and let you know. Send STATUS at any time to check progress."
+        ]
+
     # ---------- helpers ----------
+
+    def _nic_dob_conflict(self, c: Conversation, key: str, value: str | int) -> str | None:
+        """A corrected NIC or date of birth must still agree with the other one,
+        unless the other one is also waiting to be corrected."""
+        scope = key.rsplit(".", 1)[0] + "." if "." in key else ""
+        nic_key, dob_key = f"{scope}nic", f"{scope}dob"
+        if key not in (nic_key, dob_key):
+            return None
+        other = dob_key if key == nic_key else nic_key
+        if any(i.key == other for i in c.corrections):
+            return None
+        answers = {**c.answers, key: value}
+        nic, dob = answers.get(nic_key), answers.get(dob_key)
+        if not nic or not dob or parse_nic(str(nic)).birth_date.isoformat() == dob:
+            return None
+        return "The date of birth does not match the NIC number. Please check both."
 
     def _validate(self, step: Step, raw: str, c: Conversation) -> str | int:
         if step.allow_same_phone and raw.strip().lower() == "same":

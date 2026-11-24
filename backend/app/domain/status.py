@@ -96,6 +96,6 @@ CUSTOMER_STATUS_TEXT: dict[RegistrationStatus, str] = {
     S.SUBMISSION_AUTHORIZED: "Your IRD application is approved for submission.",
     S.SUBMITTED: "Your application has been submitted to the IRD.",
     S.COMPLETED: "Your TIN registration is complete.",
-    S.NEEDS_CORRECTION: "We need some corrections from you. Our team will contact you.",
+    S.NEEDS_CORRECTION: "We need some corrections from you. Please answer our last message, or our team will contact you.",
     S.FAILED: "There is a delay with your application. Our team is looking into it.",
 }

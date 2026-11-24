@@ -319,7 +319,7 @@ function NextStep({ status, aiOutcome, cleared, busy, onValidate, onApprove, onO
       <div className="stack">
         <p className="muted">
           {status === "NEEDS_CORRECTION"
-            ? "The customer was asked to fix their documents. Run the AI check again after they do."
+            ? "The customer was asked on WhatsApp to re-send what was flagged. The AI check runs again by itself when they finish. If they cannot fix it there, contact them and run the check yourself."
             : "The AI check has not finished for this registration."}
         </p>
         <button className="btn" disabled={busy} onClick={onValidate}>

@@ -19,7 +19,12 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.conversation.models import Conversation
 from app.domain.status import Actor, RegistrationStatus, check_transition
-from app.storage.base import build_customer_record, build_document_records
+from app.storage.base import (
+    build_customer_record,
+    build_document_records,
+    corrected_customer_fields,
+    replaced_document_fields,
+)
 
 
 class FirestoreStore:
@@ -197,3 +202,25 @@ class FirestoreStore:
         query = (self.db.collection("customers").document(customer_ref)
                  .collection("status_history").order_by("created_at"))
         return [s.to_dict() for s in query.stream()]
+
+    def submit_correction(self, customer_ref: str, conversation: Conversation, keys: list[str]) -> None:
+        db = self.db
+        batch = db.batch()
+        batch.update(db.collection("customers").document(customer_ref), {
+            **corrected_customer_fields(conversation),
+            "correction_rounds": firestore.Increment(1),
+            "updated_at": firestore.SERVER_TIMESTAMP,
+        })
+        for doc in self.list_documents(customer_ref):
+            media = conversation.documents.get(doc["doc_key"])
+            if doc["doc_key"] in keys and media:
+                batch.update(db.collection("documents").document(doc["id"]), {
+                    **replaced_document_fields(media),
+                    "previous_media_ids": firestore.ArrayUnion([doc["whatsapp_media_id"]]),
+                    "updated_at": firestore.SERVER_TIMESTAMP,
+                })
+        batch.set(db.collection("audit_logs").document(), {
+            "action": "CUSTOMER_CORRECTION_RECEIVED", "customer_ref": customer_ref,
+            "actor": "system:whatsapp", "keys": list(keys), "created_at": firestore.SERVER_TIMESTAMP,
+        })
+        batch.commit()

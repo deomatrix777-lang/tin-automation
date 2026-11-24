@@ -6,7 +6,12 @@ from typing import Any
 
 from app.conversation.models import Conversation
 from app.domain.status import Actor, RegistrationStatus, check_transition
-from app.storage.base import build_customer_record, build_document_records
+from app.storage.base import (
+    build_customer_record,
+    build_document_records,
+    corrected_customer_fields,
+    replaced_document_fields,
+)
 
 
 class InMemoryStore:
@@ -114,3 +119,15 @@ class InMemoryStore:
             for e in self.audit_logs
             if e.get("action") == "STATUS_CHANGED" and e["customer_ref"] == customer_ref
         ]
+
+    def submit_correction(self, customer_ref: str, conversation: Conversation, keys: list[str]) -> None:
+        record = self.customers[customer_ref]
+        record.update(corrected_customer_fields(conversation))
+        record["correction_rounds"] = record.get("correction_rounds", 0) + 1
+        for doc in self.documents:
+            media = conversation.documents.get(doc["doc_key"])
+            if doc["customer_ref"] == customer_ref and doc["doc_key"] in keys and media:
+                previous = doc.get("previous_media_ids", []) + [doc["whatsapp_media_id"]]
+                doc.update(replaced_document_fields(media), previous_media_ids=previous)
+        self.audit_logs.append({"action": "CUSTOMER_CORRECTION_RECEIVED", "customer_ref": customer_ref,
+                                "actor": "system:whatsapp", "keys": list(keys)})

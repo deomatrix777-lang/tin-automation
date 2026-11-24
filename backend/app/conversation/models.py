@@ -18,6 +18,7 @@ class Stage(StrEnum):
     CONFIRMING = "CONFIRMING"
     DOCUMENTS = "DOCUMENTS"
     SUBMITTED = "SUBMITTED"
+    CORRECTING = "CORRECTING"  # re-sending items the AI check flagged
 
 
 class MediaRef(BaseModel):
@@ -39,6 +40,15 @@ class IncomingMessage(BaseModel):
     media: MediaRef | None = None
 
 
+class CorrectionItem(BaseModel):
+    """One thing the customer must send again after the AI check."""
+
+    kind: Literal["document", "field"]
+    key: str  # doc_key ("nic_front", "director_nic.0") or answer key ("nic", "directors.0.nic")
+    label: str
+    prompt: str
+
+
 class Conversation(BaseModel):
     wa_id: str
     profile_name: str | None = None
@@ -48,6 +58,9 @@ class Conversation(BaseModel):
     answers: dict[str, str | int] = Field(default_factory=dict)
     documents: dict[str, MediaRef] = Field(default_factory=dict)
     customer_ref: str | None = None
+    # Pending corrections, first one is asked now; keys already re-sent this round.
+    corrections: list[CorrectionItem] = Field(default_factory=list)
+    corrected_keys: list[str] = Field(default_factory=list)
     processed_message_ids: list[str] = Field(default_factory=list)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
@@ -57,3 +70,5 @@ class Conversation(BaseModel):
         self.answers = {}
         self.documents = {}
         self.customer_ref = None
+        self.corrections = []
+        self.corrected_keys = []

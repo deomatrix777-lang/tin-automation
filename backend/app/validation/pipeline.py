@@ -6,7 +6,8 @@ the status on.
 
   CUSTOMER_RECEIVED / NEEDS_CORRECTION / AI_VALIDATION (re-run)
       → AI_VALIDATION
-      → NEEDS_CORRECTION   (customer is told what to fix)
+      → NEEDS_CORRECTION   (customer is asked on WhatsApp to re-send what is wrong,
+                            or an admin is told when the customer cannot fix it)
       or stays AI_VALIDATION with outcome PASSED / NEEDS_REVIEW
          (the Google Drive step moves it to FILES_ORGANIZED later)
 """
@@ -15,6 +16,8 @@ import asyncio
 import logging
 
 from app.ai.extractor import DocumentExtractor, Extraction, ExtractionError
+from app.conversation.corrections import MAX_CORRECTION_ROUNDS, correction_items
+from app.conversation.models import CorrectionItem, RegistrationType, Stage
 from app.domain.status import Actor, RegistrationStatus
 from app.storage.base import Store
 from app.validation.compare import Outcome, ValidationReport, build_report
@@ -76,8 +79,47 @@ class ValidationPipeline:
             self.store.update_status(
                 customer_ref, RegistrationStatus.NEEDS_CORRECTION, SYSTEM, note="; ".join(problems)
             )
-            await self._notify_customer(customer, problems)
+            items = self._request_corrections(customer, report, documents)
+            await self._notify_customer(customer, problems, items)
+            if not items:
+                self.store.add_admin_notification(
+                    customer_ref, "NEEDS_CORRECTION",
+                    f"{customer_ref} needs corrections the customer cannot send on WhatsApp. Please contact them.",
+                )
+        else:
+            self._stop_asking(customer)
         return report
+
+    def _stop_asking(self, customer: dict) -> None:
+        """A re-run passed (e.g. an admin re-checked): the chat no longer waits for corrections."""
+        conversation = self.store.get_conversation(customer["whatsapp_id"])
+        if conversation and conversation.customer_ref == customer["reference"] and conversation.stage is Stage.CORRECTING:
+            conversation.stage = Stage.SUBMITTED
+            conversation.corrections = []
+            conversation.corrected_keys = []
+            self.store.save_conversation(conversation)
+
+    def _request_corrections(self, customer: dict, report: ValidationReport, documents: list[dict]) -> list[CorrectionItem]:
+        """Put the customer's chat into CORRECTING. Returns [] when an admin must help instead."""
+        if customer.get("correction_rounds", 0) >= MAX_CORRECTION_ROUNDS:
+            return []
+        conversation = self.store.get_conversation(customer["whatsapp_id"])
+        if (
+            conversation is None
+            or conversation.customer_ref != customer["reference"]
+            or conversation.stage not in (Stage.SUBMITTED, Stage.CORRECTING)
+            or conversation.registration_type is None
+        ):
+            return []  # the customer has started something else in the chat
+        checks = [c.model_dump(mode="json") for c in report.checks]
+        items = correction_items(checks, documents, RegistrationType(conversation.registration_type),
+                                 conversation.answers)
+        if items:
+            conversation.stage = Stage.CORRECTING
+            conversation.corrections = items
+            conversation.corrected_keys = []
+            self.store.save_conversation(conversation)
+        return items
 
     async def _read(self, doc: dict) -> tuple[Extraction | None, str | None]:
         try:
@@ -88,10 +130,13 @@ class ValidationPipeline:
             log.warning("Could not read %s for %s: %s", doc["doc_key"], doc["customer_ref"], err)
             return None, str(err)
 
-    async def _notify_customer(self, customer: dict, problems: list[str]) -> None:
+    async def _notify_customer(self, customer: dict, problems: list[str], items: list[CorrectionItem]) -> None:
         lines = [f"We checked your documents for {customer['reference']} and need a few corrections:", ""]
         lines += [f"- {p}" for p in problems]
-        lines += ["", "Our team will contact you to help fix them."]
+        if items:
+            lines += ["", "You can fix this here now.", items[0].prompt]
+        else:
+            lines += ["", "Our team will contact you to help fix them."]
         try:
             await self.sender.send_text(customer["whatsapp_id"], "\n".join(lines))
         except Exception:

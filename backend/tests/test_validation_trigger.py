@@ -120,3 +120,20 @@ def test_admin_validate_wrong_status(client):
     app.dependency_overrides[require_admin] = admin
     app.dependency_overrides[get_pipeline] = lambda: FakePipeline(fail=PipelineError("is PAYMENT_CONFIRMED"))
     assert client.post("/api/registrations/TIN-2026-0001/validate").status_code == 409
+
+
+def test_finished_correction_runs_validation_again(client):
+    from app.conversation.models import CorrectionItem, Stage
+
+    pipeline = FakePipeline()
+    store = wire_webhook(pipeline)
+    ref = store.create_registration(individual_conversation())
+    chat = individual_conversation(stage=Stage.CORRECTING)
+    chat.customer_ref = ref
+    chat.corrections = [CorrectionItem(kind="document", key="nic_back", label="NIC (back)", prompt="Send it.")]
+    store.save_conversation(chat)
+
+    body, headers = signed_media_message("wamid.fix")
+    assert client.post("/webhooks/whatsapp", content=body, headers=headers).status_code == 200
+    assert pipeline.runs == [ref]
+    assert store.customers[ref]["correction_rounds"] == 1
