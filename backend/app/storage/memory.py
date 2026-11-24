@@ -16,6 +16,7 @@ class InMemoryStore:
         self.customers: dict[str, dict[str, Any]] = {}
         self.documents: list[dict[str, Any]] = []
         self.audit_logs: list[dict[str, Any]] = []
+        self.validation_reports: list[dict[str, Any]] = []
         self._counters: dict[int, int] = {}
 
     def get_conversation(self, wa_id: str) -> Conversation | None:
@@ -51,3 +52,22 @@ class InMemoryStore:
             {"action": "STATUS_CHANGED", "customer_ref": customer_ref, "from": current.value,
              "to": target.value, "actor": f"{actor.kind}:{actor.id}", "note": note}
         )
+
+    def get_customer(self, customer_ref: str) -> dict[str, Any] | None:
+        record = self.customers.get(customer_ref)
+        return dict(record) if record else None
+
+    def list_documents(self, customer_ref: str) -> list[dict[str, Any]]:
+        return [
+            {"id": f"doc-{i}", **d}
+            for i, d in enumerate(self.documents)
+            if d["customer_ref"] == customer_ref
+        ]
+
+    def save_validation_report(self, customer_ref: str, report: dict[str, Any]) -> None:
+        self.validation_reports.append(report)
+        self.customers[customer_ref]["ai_validation"] = {
+            "outcome": report["outcome"],
+            "report_index": len(self.validation_reports) - 1,
+            "at": self.clock(),
+        }

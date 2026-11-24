@@ -9,6 +9,7 @@ from app.config import Settings, get_settings
 from app.conversation.engine import WELCOME, ConversationEngine
 from app.main import app
 from app.storage.memory import InMemoryStore
+from app.validation.deps import get_pipeline
 from app.whatsapp.router import get_engine, get_sender
 
 APP_SECRET = "test-app-secret"
@@ -31,6 +32,7 @@ def setup():
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_engine] = lambda: ConversationEngine(store)
     app.dependency_overrides[get_sender] = lambda: sender
+    app.dependency_overrides[get_pipeline] = lambda: None  # never touch real Claude/Firestore
     yield TestClient(app), sender, store
     app.dependency_overrides.clear()
 

@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import AdminUser, require_admin
 from app.config import get_settings
+from app.registrations_api import router as registrations_router
 from app.whatsapp.router import router as whatsapp_router
 
 settings = get_settings()
@@ -19,6 +20,7 @@ app.add_middleware(
 
 
 app.include_router(whatsapp_router)
+app.include_router(registrations_router)
 
 
 @app.get("/health")

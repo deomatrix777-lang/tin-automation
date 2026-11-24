@@ -6,13 +6,16 @@ Collections used:
   customers/{ref}/status_history   every status change
   documents/{auto}                 files the customer sent
   counters/customer_refs_{year}    next reference number
+  validation_reports/{auto}        Claude extraction + comparison results
   audit_logs/{auto}                important actions
 """
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Any
 
 from firebase_admin import firestore
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.conversation.models import Conversation
 from app.domain.status import Actor, RegistrationStatus, check_transition
@@ -91,3 +94,34 @@ class FirestoreStore:
             tx.set(db.collection("audit_logs").document(), {"action": "STATUS_CHANGED", "customer_ref": customer_ref, **entry})
 
         _update(db.transaction())
+
+    def get_customer(self, customer_ref: str) -> dict[str, Any] | None:
+        snap = self.db.collection("customers").document(customer_ref).get()
+        return snap.to_dict() if snap.exists else None
+
+    def list_documents(self, customer_ref: str) -> list[dict[str, Any]]:
+        query = self.db.collection("documents").where(filter=FieldFilter("customer_ref", "==", customer_ref))
+        return [{"id": snap.id, **snap.to_dict()} for snap in query.stream()]
+
+    def save_validation_report(self, customer_ref: str, report: dict[str, Any]) -> None:
+        db = self.db
+        report_ref = db.collection("validation_reports").document()
+        batch = db.batch()
+        batch.set(report_ref, {**report, "created_at": firestore.SERVER_TIMESTAMP})
+        batch.update(
+            db.collection("customers").document(customer_ref),
+            {
+                "ai_validation": {
+                    "outcome": report["outcome"],
+                    "report_id": report_ref.id,
+                    "at": firestore.SERVER_TIMESTAMP,
+                },
+                "updated_at": firestore.SERVER_TIMESTAMP,
+            },
+        )
+        batch.set(
+            db.collection("audit_logs").document(),
+            {"action": "AI_VALIDATION_COMPLETED", "customer_ref": customer_ref, "outcome": report["outcome"],
+             "report_id": report_ref.id, "actor": "system:validation", "created_at": firestore.SERVER_TIMESTAMP},
+        )
+        batch.commit()

@@ -24,6 +24,16 @@ class Store(Protocol):
         """Change status after check_transition approves it, and record who did it."""
         ...
 
+    def get_customer(self, customer_ref: str) -> dict[str, Any] | None: ...
+
+    def list_documents(self, customer_ref: str) -> list[dict[str, Any]]:
+        """Document records for a registration, each with an "id" key."""
+        ...
+
+    def save_validation_report(self, customer_ref: str, report: dict[str, Any]) -> None:
+        """Store the full report and a short summary on the customer record."""
+        ...
+
 
 def nest_answers(answers: dict[str, str | int]) -> dict[str, Any]:
     """{"directors.count": 2, "directors.0.name": "A"} → {"directors": [{"name": "A"}, ...]}"""

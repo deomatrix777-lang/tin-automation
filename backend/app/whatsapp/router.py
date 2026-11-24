@@ -2,13 +2,15 @@ import json
 import logging
 from functools import lru_cache
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse
 
 from app.config import Settings, get_settings
 from app.conversation.engine import ConversationEngine
 from app.firebase import get_db
 from app.storage.firestore_store import FirestoreStore
+from app.validation.deps import get_pipeline, run_validation_in_background
+from app.validation.pipeline import ValidationPipeline
 from app.whatsapp.client import WhatsAppSender, make_client
 from app.whatsapp.parser import parse_messages
 from app.whatsapp.signature import is_valid_signature
@@ -43,9 +45,11 @@ def verify_webhook(
 @router.post("")
 async def receive_webhook(
     request: Request,
+    background_tasks: BackgroundTasks,
     settings: Settings = Depends(get_settings),
     engine: ConversationEngine = Depends(get_engine),
     sender: WhatsAppSender = Depends(get_sender),
+    pipeline: ValidationPipeline | None = Depends(get_pipeline),
 ) -> dict[str, str]:
     app_secret = settings.whatsapp_app_secret.get_secret_value()
     if not app_secret:
@@ -62,9 +66,18 @@ async def receive_webhook(
 
     for message in parse_messages(payload):
         try:
-            replies = engine.handle(message)
-            for reply in replies:
+            result = engine.handle_message(message)
+            for reply in result.replies:
                 await sender.send_text(message.wa_id, reply)
+            if result.created_ref:
+                if pipeline is not None:
+                    # Runs after the 200 response, so Meta is not kept waiting.
+                    # TODO: move to Celery once Redis is set up.
+                    background_tasks.add_task(run_validation_in_background, pipeline, result.created_ref)
+                else:
+                    log.warning(
+                        "AI validation not configured; %s waits in CUSTOMER_RECEIVED", result.created_ref
+                    )
         except Exception:
             # Answer 200 anyway so Meta does not retry forever; the error is logged.
             log.exception("Failed to handle WhatsApp message %s", message.message_id)

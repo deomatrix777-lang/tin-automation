@@ -6,6 +6,7 @@ webhook's job, which keeps this easy to test.
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from app.conversation.flows import (
@@ -51,28 +52,44 @@ TYPE_CHOICES: dict[str, RegistrationType] = {
 }
 
 
+@dataclass(frozen=True)
+class HandleResult:
+    replies: list[str]
+    # Set when this message completed a registration, so the caller can start validation.
+    created_ref: str | None = None
+
+
 class ConversationEngine:
     def __init__(self, store: Store, clock: Callable[[], datetime] = lambda: datetime.now(UTC)):
         self.store = store
         self.clock = clock
 
     def handle(self, msg: IncomingMessage) -> list[str]:
+        return self.handle_message(msg).replies
+
+    def handle_message(self, msg: IncomingMessage) -> HandleResult:
         conversation = self.store.get_conversation(msg.wa_id)
         if conversation and msg.message_id in conversation.processed_message_ids:
-            return []  # WhatsApp re-delivered a message we already handled
+            return HandleResult([])  # WhatsApp re-delivered a message we already handled
 
         is_new = conversation is None
         if conversation is None:
             conversation = Conversation(wa_id=msg.wa_id, profile_name=msg.profile_name)
 
+        stage_before = conversation.stage
         replies = self._dispatch(conversation, msg, is_new)
+        created = (
+            conversation.customer_ref
+            if stage_before is not Stage.SUBMITTED and conversation.stage is Stage.SUBMITTED
+            else None
+        )
 
         conversation.processed_message_ids = (
             conversation.processed_message_ids + [msg.message_id]
         )[-MAX_REMEMBERED_MESSAGE_IDS:]
         conversation.updated_at = self.clock()
         self.store.save_conversation(conversation)
-        return replies
+        return HandleResult(replies, created)
 
     # ---------- routing ----------
 
