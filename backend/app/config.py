@@ -27,6 +27,13 @@ class Settings(BaseSettings):
     # Claude API, used for document extraction.
     anthropic_api_key: SecretStr = SecretStr("")
 
+    # Google Drive filing. Off until Drive credentials are set up (see app/drive/client.py).
+    google_drive_enabled: bool = False
+    drive_root_folder_id: str = ""  # empty = top of the signed-in user's My Drive
+
+    # Sent to the customer on WhatsApp once documents are verified.
+    payment_instructions: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

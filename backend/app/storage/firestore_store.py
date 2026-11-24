@@ -125,3 +125,75 @@ class FirestoreStore:
              "report_id": report_ref.id, "actor": "system:validation", "created_at": firestore.SERVER_TIMESTAMP},
         )
         batch.commit()
+
+    def get_latest_validation_report(self, customer_ref: str) -> dict[str, Any] | None:
+        customer = self.get_customer(customer_ref) or {}
+        report_id = (customer.get("ai_validation") or {}).get("report_id")
+        if not report_id:
+            return None
+        snap = self.db.collection("validation_reports").document(report_id).get()
+        return snap.to_dict() if snap.exists else None
+
+    def approve_validation(self, customer_ref: str, actor: Actor, note: str = "") -> None:
+        db = self.db
+        batch = db.batch()
+        batch.update(db.collection("customers").document(customer_ref), {
+            "ai_validation.approved_by": actor.id,
+            "ai_validation.approved_at": firestore.SERVER_TIMESTAMP,
+            "ai_validation.approval_note": note,
+            "updated_at": firestore.SERVER_TIMESTAMP,
+        })
+        batch.set(db.collection("audit_logs").document(), {
+            "action": "AI_VALIDATION_APPROVED", "customer_ref": customer_ref,
+            "actor": f"{actor.kind}:{actor.id}", "note": note, "created_at": firestore.SERVER_TIMESTAMP,
+        })
+        batch.commit()
+
+    def update_document(self, document_id: str, fields: dict[str, Any]) -> None:
+        self.db.collection("documents").document(document_id).update(
+            {**fields, "updated_at": firestore.SERVER_TIMESTAMP}
+        )
+
+    def set_drive_info(self, customer_ref: str, info: dict[str, Any]) -> None:
+        self.db.collection("customers").document(customer_ref).update(
+            {"drive": info, "drive_folder_id": info["folder_id"], "updated_at": firestore.SERVER_TIMESTAMP}
+        )
+
+    def add_admin_notification(self, customer_ref: str, kind: str, message: str) -> None:
+        self.db.collection("admin_notifications").add({
+            "customer_ref": customer_ref, "kind": kind, "message": message,
+            "read": False, "created_at": firestore.SERVER_TIMESTAMP,
+        })
+
+    def list_admin_notifications(self, limit: int = 50) -> list[dict[str, Any]]:
+        query = (self.db.collection("admin_notifications")
+                 .order_by("created_at", direction=firestore.Query.DESCENDING).limit(limit))
+        return [{"id": s.id, **s.to_dict()} for s in query.stream()]
+
+    def record_payment(self, customer_ref: str, actor: Actor, details: dict[str, Any]) -> None:
+        db = self.db
+        batch = db.batch()
+        batch.set(db.collection("payments").document(), {
+            "customer_ref": customer_ref, "confirmed_by": actor.id,
+            "confirmed_at": firestore.SERVER_TIMESTAMP, **details,
+        })
+        batch.set(db.collection("audit_logs").document(), {
+            "action": "PAYMENT_RECORDED", "customer_ref": customer_ref,
+            "actor": f"{actor.kind}:{actor.id}", "details": details, "created_at": firestore.SERVER_TIMESTAMP,
+        })
+        batch.commit()
+
+    def list_customers(self, status: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+        query = self.db.collection("customers")
+        if status:
+            # Filter in code to avoid needing a composite index for status + created_at.
+            rows = [s.to_dict() for s in query.where(filter=FieldFilter("registration_status", "==", status)).stream()]
+            rows.sort(key=lambda c: c.get("created_at") or datetime.min.replace(tzinfo=UTC), reverse=True)
+            return rows[:limit]
+        query = query.order_by("created_at", direction=firestore.Query.DESCENDING).limit(limit)
+        return [s.to_dict() for s in query.stream()]
+
+    def get_status_history(self, customer_ref: str) -> list[dict[str, Any]]:
+        query = (self.db.collection("customers").document(customer_ref)
+                 .collection("status_history").order_by("created_at"))
+        return [s.to_dict() for s in query.stream()]

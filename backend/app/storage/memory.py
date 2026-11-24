@@ -17,6 +17,8 @@ class InMemoryStore:
         self.documents: list[dict[str, Any]] = []
         self.audit_logs: list[dict[str, Any]] = []
         self.validation_reports: list[dict[str, Any]] = []
+        self.payments: list[dict[str, Any]] = []
+        self.admin_notifications: list[dict[str, Any]] = []
         self._counters: dict[int, int] = {}
 
     def get_conversation(self, wa_id: str) -> Conversation | None:
@@ -71,3 +73,44 @@ class InMemoryStore:
             "report_index": len(self.validation_reports) - 1,
             "at": self.clock(),
         }
+
+    def get_latest_validation_report(self, customer_ref: str) -> dict[str, Any] | None:
+        reports = [r for r in self.validation_reports if r["customer_ref"] == customer_ref]
+        return reports[-1] if reports else None
+
+    def approve_validation(self, customer_ref: str, actor: Actor, note: str = "") -> None:
+        ai = self.customers[customer_ref].setdefault("ai_validation", {})
+        ai.update({"approved_by": actor.id, "approved_at": self.clock(), "approval_note": note})
+        self.audit_logs.append({"action": "AI_VALIDATION_APPROVED", "customer_ref": customer_ref,
+                                "actor": f"{actor.kind}:{actor.id}", "note": note})
+
+    def update_document(self, document_id: str, fields: dict[str, Any]) -> None:
+        self.documents[int(document_id.removeprefix("doc-"))].update(fields)
+
+    def set_drive_info(self, customer_ref: str, info: dict[str, Any]) -> None:
+        self.customers[customer_ref]["drive"] = info
+        self.customers[customer_ref]["drive_folder_id"] = info["folder_id"]
+
+    def add_admin_notification(self, customer_ref: str, kind: str, message: str) -> None:
+        self.admin_notifications.append(
+            {"customer_ref": customer_ref, "kind": kind, "message": message, "read": False, "created_at": self.clock()}
+        )
+
+    def list_admin_notifications(self, limit: int = 50) -> list[dict[str, Any]]:
+        return list(reversed(self.admin_notifications))[:limit]
+
+    def record_payment(self, customer_ref: str, actor: Actor, details: dict[str, Any]) -> None:
+        self.payments.append({"customer_ref": customer_ref, "confirmed_by": actor.id,
+                              "confirmed_at": self.clock(), **details})
+
+    def list_customers(self, status: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+        rows = [dict(c) for c in self.customers.values() if status is None or c["registration_status"] == status]
+        rows.sort(key=lambda c: c["created_at"], reverse=True)
+        return rows[:limit]
+
+    def get_status_history(self, customer_ref: str) -> list[dict[str, Any]]:
+        return [
+            {k: e[k] for k in ("from", "to", "actor", "note")}
+            for e in self.audit_logs
+            if e.get("action") == "STATUS_CHANGED" and e["customer_ref"] == customer_ref
+        ]

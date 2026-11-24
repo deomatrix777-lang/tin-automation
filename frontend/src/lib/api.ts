@@ -47,3 +47,113 @@ export type AdminProfile = {
   email: string | null;
   role: string;
 };
+
+/** Downloads a file from the backend (for example the master Excel report). */
+export async function apiDownload(path: string, fallbackName: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new ApiError(401, "Not signed in");
+  const token = await user.getIdToken();
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new ApiError(response.status, response.statusText);
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export type RegistrationStatus =
+  | "CUSTOMER_RECEIVED"
+  | "AI_VALIDATION"
+  | "FILES_ORGANIZED"
+  | "WAITING_FOR_PAYMENT_CONFIRMATION"
+  | "PAYMENT_CONFIRMED"
+  | "IRD_AUTOMATION_RUNNING"
+  | "WAITING_FOR_HUMAN_REVIEW"
+  | "SUBMISSION_AUTHORIZED"
+  | "SUBMITTED"
+  | "COMPLETED"
+  | "NEEDS_CORRECTION"
+  | "FAILED";
+
+export const STATUS_LABELS: Record<RegistrationStatus, string> = {
+  CUSTOMER_RECEIVED: "Received",
+  AI_VALIDATION: "AI check",
+  FILES_ORGANIZED: "Files organised",
+  WAITING_FOR_PAYMENT_CONFIRMATION: "Awaiting payment",
+  PAYMENT_CONFIRMED: "Payment confirmed",
+  IRD_AUTOMATION_RUNNING: "IRD in progress",
+  WAITING_FOR_HUMAN_REVIEW: "IRD review",
+  SUBMISSION_AUTHORIZED: "Submission approved",
+  SUBMITTED: "Submitted",
+  COMPLETED: "Completed",
+  NEEDS_CORRECTION: "Needs correction",
+  FAILED: "Failed",
+};
+
+export const TYPE_LABELS: Record<string, string> = {
+  INDIVIDUAL: "Individual",
+  SOLE_PROPRIETORSHIP: "Sole proprietorship",
+  PARTNERSHIP: "Partnership",
+  PRIVATE_LIMITED_COMPANY: "Private limited company",
+};
+
+export type RegistrationSummary = {
+  reference: string;
+  display_name: string | null;
+  customer_type: string;
+  registration_status: RegistrationStatus;
+  ai_outcome: "PASSED" | "NEEDS_REVIEW" | "NEEDS_CORRECTION" | null;
+  ai_approved: boolean;
+  payment_confirmed: boolean;
+  phone: string | null;
+  created_at: string;
+};
+
+export type ValidationCheck = {
+  subject: string;
+  field: string;
+  expected: string | null;
+  found: string | null;
+  confidence: number | null;
+  result: string;
+  severity: "PASSED" | "NEEDS_REVIEW" | "NEEDS_CORRECTION";
+};
+
+export type RegistrationDetail = {
+  customer: {
+    reference: string;
+    display_name: string | null;
+    customer_type: string;
+    registration_status: RegistrationStatus;
+    payment_confirmed: boolean;
+    whatsapp_id: string;
+    created_at: string;
+    details: Record<string, unknown>;
+    ai_validation?: { outcome?: string; approved_by?: string; approval_note?: string } | null;
+    drive?: { folder_url?: string } | null;
+  };
+  documents: {
+    id: string;
+    doc_key: string;
+    label: string;
+    mime_type: string;
+    status: string;
+    drive_file_id?: string | null;
+  }[];
+  validation: { outcome: string; checks: ValidationCheck[]; errors: Record<string, string> } | null;
+  status_history: { from: string; to: string; actor: string; note: string; created_at?: string }[];
+};
+
+export type AdminNotification = {
+  id?: string;
+  customer_ref: string;
+  kind: string;
+  message: string;
+  created_at: string;
+};

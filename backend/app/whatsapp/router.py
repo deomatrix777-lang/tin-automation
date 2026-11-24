@@ -9,7 +9,8 @@ from app.config import Settings, get_settings
 from app.conversation.engine import ConversationEngine
 from app.firebase import get_db
 from app.storage.firestore_store import FirestoreStore
-from app.validation.deps import get_pipeline, run_validation_in_background
+from app.drive.organizer import FilesOrganizer
+from app.validation.deps import get_organizer, get_pipeline, run_validation_in_background
 from app.validation.pipeline import ValidationPipeline
 from app.whatsapp.client import WhatsAppSender, make_client
 from app.whatsapp.parser import parse_messages
@@ -50,6 +51,7 @@ async def receive_webhook(
     engine: ConversationEngine = Depends(get_engine),
     sender: WhatsAppSender = Depends(get_sender),
     pipeline: ValidationPipeline | None = Depends(get_pipeline),
+    organizer: FilesOrganizer | None = Depends(get_organizer),
 ) -> dict[str, str]:
     app_secret = settings.whatsapp_app_secret.get_secret_value()
     if not app_secret:
@@ -73,7 +75,9 @@ async def receive_webhook(
                 if pipeline is not None:
                     # Runs after the 200 response, so Meta is not kept waiting.
                     # TODO: move to Celery once Redis is set up.
-                    background_tasks.add_task(run_validation_in_background, pipeline, result.created_ref)
+                    background_tasks.add_task(
+                        run_validation_in_background, pipeline, result.created_ref, organizer
+                    )
                 else:
                     log.warning(
                         "AI validation not configured; %s waits in CUSTOMER_RECEIVED", result.created_ref
